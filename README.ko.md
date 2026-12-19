@@ -123,3 +123,5 @@ MIT — [LICENSE](LICENSE) 참고.
 ## CROWN Core (개인 포크)
 
 로컬 소유자 전용 에이전트·한도 관리, 작업 배정 및 결과 검수. [설치 및 사용법](docs/crown-core.md).
+
+총괄 전용 MCP: [연결 및 도구 사용법](docs/crown-mcp.md).

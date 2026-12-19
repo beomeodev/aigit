@@ -61,6 +61,7 @@ Pending grouped device/account checks:
 - [ ] Query Codex via `crown usage refresh codex`; compare windows against official account usage. Inspect Antigravity via `crown usage inspect antigravity`; validate its actual JSON shape before writing an importer. Never send raw account data or secrets to another agent.
 - [ ] Verify CROWN registry shows actual dispatch routes versus connected MCP-only clients. Check Antigravity's available incoming work transport; do not assume MCP installation enables remote wake-up.
 - [ ] Run a CROWN draft → plan (no send) → explicit dispatch → tagged response → result review; confirm saved state after restart. Try a known-exhausted and unknown-quota case without sending a real extra job.
+- [ ] Select a trusted total controller and register the dedicated CROWN stdio MCP only in its isolated client/profile. Verify plan-mode calls, scoped visibility, permission change/revocation, official Codex refresh, and one harmless delegated dispatch after enabling dispatch mode. Do not register in shared worker CLI profiles.
 - [ ] Pair dedicated CROWN Telegram bot using the local one-time private pairing flow; confirm private owner only, /agents, /rooms, room selection, one harmless round trip and no replay/duplicates. Do not paste token or pairing code into chat.
 - [ ] Verify guest-only Tailscale HTTPS/Funnel separation from the private chess service and owner AIGIT port before enabling any web guests. Do not expose the owner port.
 - [ ] Bird: dedicated web guest login, invited-room isolation, one BIRD-01/BIRD_OK response from the actual Bird app. No automated periodic checking unless native support is confirmed.
@@ -69,7 +70,18 @@ Pending grouped device/account checks:
 - [ ] Pickle: finish account setup when the owner is ready, configure supported connector/guest, test harmless response and original approval UI.
 - [ ] After notification integration is built: verify one canonical alert per event via Telegram, distinguish separate messages/events, ensure high-priority alerts aren't suppressed, then optionally disable redundant notifications in original apps.
 
-# Next recommended development — notification inbox P1 (not started)
+# CROWN Controller MCP (personal fork)
+
+- [x] Dedicated disabled-by-default local stdio MCP; do not extend general worker AIGIT privileges.
+- [x] Separate rotatable controller capability, plan/dispatch modes, own-task scope, strict schemas and bounded dispatch.
+- [x] Eight tools: agent/usage queries, official Codex refresh, tasks/status, create/plan/assign.
+- [x] Stable request ID deduplication, owner-only result review and no unknown quota override, unrelated room reuse prohibited.
+- [x] Isolated real AIGIT server and stdio client tests, scope and revocation checks, fake provider round trip.
+- Live acceptance: see consolidated checklist above.
+- [ ] Next: Collaboration Engine — multi-task workflow dependencies, bounded parallel/serial assignment, result hand-off, manual failure handling.
+- [ ] Later: Shared Memory, owner-approved external action policies, Telegram natural-language controller transport.
+
+# Deferred — notification inbox P1 (after all agent connections; not started)
 
 - [ ] Generic local owner-controlled event envelope: source, stable source event ID, event type, timestamp, importance, summary, canonical resource ID when available.
 - [ ] Exact duplicate detection and cross-source consolidation only on reliable common identifiers; ambiguous similarities must not silently suppress alerts. Preserve event provenance and count.

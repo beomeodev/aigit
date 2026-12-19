@@ -1,5 +1,6 @@
 // Owner terminal interface for CROWN. No automatic execution via ordinary text.
 const HELP=`CROWN Core (소유자 전용)
+  crown controller status | enable [plan|dispatch] | disable
   crown agents                 에이전트·가용성·대상 ID
   crown usage                  잔여 한도 및 관측 시각
   crown usage refresh codex    공식 Codex 한도 조회 (모델 호출 없음)
@@ -27,6 +28,7 @@ function printQuota(q){console.log(usage(q));for(const w of q.windows)console.lo
 export async function runCrown(args,owner) {
   const [cmd,...a]=args, post=(action,b={})=>owner('POST','/api/crown',{action,...b}), snapshot=()=>owner('GET','/api/crown')
   if(!cmd||['help','--help','-h'].includes(cmd))return console.log(HELP)
+  if(cmd==='controller'){const {controllerCommand}=await import('./crown-controller-auth.mjs');const c=controllerCommand(a);return console.log(JSON.stringify(c,null,2))}
   if(cmd==='agents'&&!a.length){const s=await snapshot();for(const x of s.agents){console.log(`${x.name} · ${x.pool} · ${usage(x.quota)}`);if(!x.targets.length)console.log('  초대할 수 있는 전송 경로 없음');for(const t of x.targets)console.log(`  ${t.id} · ${t.name} · ${label(t.status)}${t.rooms.length?' · 유휴 방 '+t.rooms.join(','):''}`)}return}
   if(cmd==='usage'&&a.length===0){for(const x of (await snapshot()).agents){console.log(`${x.name} · ${x.pool}`);printQuota(x.quota)}return}
   if(cmd==='usage'&&a.join(' ')==='inspect antigravity'){const {inspectAntigravity}=await import('./crown-quota.mjs');return console.log(JSON.stringify(await inspectAntigravity(),null,2))}

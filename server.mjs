@@ -17,6 +17,8 @@ import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from './pickle-p
 import { GEMINI_AGENT, GEMINI_AGENT_NAME } from './gemini-agent-config.mjs'
 import { crownCore } from './crown-core.mjs'
 import { readCodexQuota } from './crown-quota.mjs'
+import { authenticateController } from './crown-controller-auth.mjs'
+import { validateController } from './crown-controller-tools.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -293,6 +295,7 @@ const crown = crownCore({file:path.join(HOME,'crown.json'),rooms,dispatch:{
       picked={name:x.name,machine:x.machine,sessionId:x.sessionId||null,harness:x.harness,mux:x.mux,orca:x.orca||null}
     }
     const r=R.newChat({who:[picked]});r.title=task.id;r.plugins=false;r.ready=true
+    if(task.controllerId)r.crownControllerId=task.controllerId
     return {room:r,person:r.people[0],fresh:true}
   },
   post({room:r,fresh},task,text) {
@@ -302,7 +305,7 @@ const crown = crownCore({file:path.join(HOME,'crown.json'),rooms,dispatch:{
     save(r);bump(r);pushOrca(r)
   }
 }})
-let crownQuotaBusy=false
+let crownQuotaBusy=false, crownControllerQuotaAt=0
 http.createServer(async (q, s) => {
   const send = (j, c = 200) => { if (s.writableEnded) return; s.writeHead(c, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); s.end(JSON.stringify(j)) }
   try {
@@ -318,6 +321,36 @@ http.createServer(async (q, s) => {
     const tok = q.headers['x-agenttalk'], isOwner = same(tok, OWNER), isPlugin = !isOwner && same(tok, PLUG)
     let body = {}
     if (q.method === 'POST') { const bs = []; let n = 0; for await (const d of q) { bs.push(d); n += d.length; if (n > 200000) throw bad('글이 너무 깁니다', 413) } const b = Buffer.concat(bs).toString('utf8'); try { body = JSON.parse(b || '{}') } catch { throw bad('잘못된 요청') } }
+    // Dedicated controller capability: strict loopback, separate credential, fixed operation allowlist.
+    // The controller cannot act as owner, approve a result/card, set quotas or access arbitrary rooms.
+    if(seg[1]==='crown-controller') {
+      if(q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1')throw bad('권한 없음',403)
+      const credential=q.headers['x-crown-controller']
+      const auth=()=>{ const c=authenticateController(credential);if(!c)throw bad('총괄 권한이 없거나 해제되었습니다.',403);return c }
+      const first=auth()
+      if(seg.length!==2||q.method!=='POST'||!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['action','args'].includes(k)))throw bad('잘못된 CROWN 총괄 요청')
+      const action=body.action,args=validateController(action,body.args)
+      if(action==='dispatch'&&first.mode!=='dispatch')throw bad('총괄 전송 권한이 꺼져 있습니다. 소유자가 직접 승인·전송하세요.',403)
+      const peers=['agents','create','plan','dispatch'].includes(action)?await peerList():[]
+      const c=auth() // reject revoked/rotated keys even after asynchronous peer discovery
+      if(action==='dispatch'&&c.mode!=='dispatch')throw bad('총괄 전송 권한이 꺼져 있습니다.',403)
+      switch(action) {
+        case 'agents': return send({agents:crown.snapshot(peers,c.id).agents,mode:c.mode})
+        case 'usage': return send({usage:crown.snapshot([],c.id).agents.map(({id,name,pool,quota})=>({id,name,pool,quota}))})
+        case 'refresh-usage': {
+          if(crownQuotaBusy) throw bad('Codex 한도 조회 중입니다.',409)
+          if(Date.now()-crownControllerQuotaAt<5*60_000)throw bad('총괄 한도 갱신 간격은 5분입니다. 기존 관측값을 확인하세요.',429)
+          crownQuotaBusy=true;crownControllerQuotaAt=Date.now()
+          try{const windows=await readCodexQuota();auth();return send({provider:'codex',quota:crown.codexQuota(windows)})}finally{crownQuotaBusy=false}
+        }
+        case 'tasks': { const tasks=crown.snapshot([],c.id).tasks;return send({tasks:tasks.slice(-50).reverse(),total:tasks.length,truncated:tasks.length>50}) }
+        case 'status': return send(crown.show(args.id,c.id))
+        case 'create': return send(crown.create(args,peers,c.id))
+        case 'plan': return send(crown.plan(args.id,peers,c.id))
+        case 'dispatch': return send(crown.send(args,peers,c.id))
+        default: throw bad('허용되지 않은 CROWN 총괄 동작',403)
+      }
+    }
     if (seg[1] === 'crown') {
       if(!isOwner) throw bad('권한 없음',403)
       if(seg.length!==2) throw bad('없는 CROWN 동작',404)

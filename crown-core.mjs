@@ -97,7 +97,7 @@ function recommendations(agents,category) {
 }
 const publicAgents = list => list.map(a=>({...a,targets:a.targets.map(({raw,...t})=>({...t,name:raw.name}))}))
 export function taskMessage(t) {
-  return `[${t.id}] CROWN 작업 (${t.category})\n${t.text}\n\n위 요청의 조사·분석·초안·코드 검토 결과만 답하세요. 외부 발송·예약·결제·계정 변경·삭제·파일 수정·배포는 하지 마세요. 비밀값을 전달하거나 다른 에이전트에게 위임하지 마세요. 별도의 승인이 필요한 작업은 실행하지 말고 중단 이유만 알려주세요.\n응답 첫 줄은 정확히 ${t.id} RESULT 또는 ${t.id} BLOCKED 로 시작하고, 다음 줄에 결과 또는 차단 사유를 작성하세요. CROWN의 결과 검수는 실행 승인이 아닙니다.`
+  return `[${t.id}] CROWN 작업 (${t.category})\n${t.controllerId?'총괄 에이전트가 위임된 작업 권한으로 등록한 요청입니다. 소유자의 외부 행동 승인이 아닙니다.\n':''}${t.text}\n\n위 요청의 조사·분석·초안·코드 검토 결과만 답하세요. 외부 발송·예약·결제·계정 변경·삭제·파일 수정·배포는 하지 마세요. 비밀값을 전달하거나 다른 에이전트에게 위임하지 마세요. 별도의 승인이 필요한 작업은 실행하지 말고 중단 이유만 알려주세요.\n응답 첫 줄은 정확히 ${t.id} RESULT 또는 ${t.id} BLOCKED 로 시작하고, 다음 줄에 결과 또는 차단 사유를 작성하세요. CROWN의 결과 검수는 실행 승인이 아닙니다.`
 }
 // Reconcile only exact request metadata, assigned participant ID and protocol marker. No textual command execution.
 function reconcile(s,roomMap,now) {
@@ -124,27 +124,52 @@ function reconcile(s,roomMap,now) {
 export function crownCore({file,rooms,dispatch,now=Date.now}) {
   const listRooms=()=>[...rooms.values()]
   function load() { const s=readState(file);if(reconcile(s,rooms,now()))persist(file,s);return s }
-  function task(s,id) { if(!validId(id))throw err('정확한 작업 ID를 입력하세요.');const t=s.tasks.find(t=>t.id===id);if(!t)throw err('없는 작업입니다.',404);return t }
-  function context(s,machines) { return registry(s,machines,listRooms(),now()) }
+  function task(s,id,controllerId) { if(!validId(id))throw err('정확한 작업 ID를 입력하세요.');const t=s.tasks.find(t=>t.id===id&&(!controllerId||t.controllerId===controllerId));if(!t)throw err('없는 작업입니다.',404);return t }
+  function controllerRoom(s,r,id) {
+    // A room created for this controller becomes ineligible if the owner mixes unrelated instructions into it.
+    if(r?.crownControllerId!==id)return false
+    const own=new Set(s.tasks.filter(t=>t.controllerId===id).map(t=>t.id))
+    return r.messages.filter(m=>m.kind==='owner').every(m=>own.has(m.crownTask))
+  }
+  function context(s,machines,controllerId) {
+    const agents=registry(s,machines,listRooms(),now())
+    // A delegated controller never obtains another owner's room contents or reuses that room.
+    if(controllerId)for(const a of agents)for(const e of a.targets)e.rooms=e.rooms.filter(id=>controllerRoom(s,rooms.get(id),controllerId))
+    return agents
+  }
   return {
-    snapshot(machines) { const s=load();return {agents:publicAgents(context(s,machines)),tasks:s.tasks.map(({text,history,...t})=>({...t,preview:text.slice(0,100)}))} },
-    show(id) { const s=load(),t=copy(task(s,id));if(t.reply){const m=rooms.get(t.reply.room)?.messages.find(m=>m.n===t.reply?.n&&m.by===t.target?.pid&&m.kind==='talk');t.result=m?.text||null}return t },
-    create({category,text},machines) {
+    snapshot(machines,controllerId) { const s=load();return {agents:publicAgents(context(s,machines,controllerId)),tasks:s.tasks.filter(t=>!controllerId||t.controllerId===controllerId).map(({text,history,...t})=>({...t,preview:text.slice(0,100)}))} },
+    show(id,controllerId) { const s=load(),t=copy(task(s,id,controllerId));if(t.reply){const m=rooms.get(t.reply.room)?.messages.find(m=>m.n===t.reply?.n&&m.by===t.target?.pid&&m.kind==='talk');t.result=m?.text||null}return t },
+    create({category,text,request_id},machines,controllerId) {
       if(!CATEGORIES.includes(category)||typeof text!=='string'||!text.trim()||text.length>4500)throw err('작업 유형과 1~4500자 요청이 필요합니다.')
-      const s=load();if(s.tasks.length>=1000)throw err('작업 저장 한도에 도달했습니다.',409)
+      const s=load()
+      if(controllerId) {
+        if(!/^[a-f0-9]{24}$/.test(controllerId)||typeof request_id!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(request_id)) throw err('총괄 요청 ID가 필요합니다.')
+        const previous=s.tasks.find(t=>t.controllerId===controllerId&&t.controllerRequest===request_id)
+        if(previous){if(previous.category!==category||previous.text!==text.trim())throw err('이미 사용된 요청 ID입니다.',409);return {...copy(previous),recommendations:recommendations(context(s,machines,controllerId),category)}}
+        if(s.tasks.filter(t=>t.controllerId===controllerId&&!FINAL.has(t.state)).length>=20)throw err('총괄의 미종료 작업 한도(20개)입니다.',409)
+      }
+      if(s.tasks.length>=1000)throw err('작업 저장 한도에 도달했습니다.',409)
       const at=now(),t={id:'CROWN-'+randomBytes(6).toString('hex'),category,text:text.trim(),state:'draft',createdAt:at,updatedAt:at,reason:'아직 전송하지 않음',history:[{state:'draft',at,reason:'작성'}]}
-      s.tasks.push(t);persist(file,s);return {...t,recommendations:recommendations(context(s,machines),category)}
+      if(controllerId){t.controllerId=controllerId;t.controllerRequest=request_id}
+      s.tasks.push(t);persist(file,s);return {...t,recommendations:recommendations(context(s,machines,controllerId),category)}
     },
-    plan(id,machines) { const s=load(),t=task(s,id);return {id:t.id,state:t.state,recommendations:recommendations(context(s,machines),t.category)} },
+    plan(id,machines,controllerId) { const s=load(),t=task(s,id,controllerId);return {id:t.id,state:t.state,recommendations:recommendations(context(s,machines,controllerId),t.category)} },
     quota({pool,label,remaining,resetAt=null}) {
       if(!POOLS.includes(pool)||typeof label!=='string'||!label.trim()||label.length>100||typeof remaining!=='number'||!Number.isFinite(remaining)||remaining<0||remaining>100||resetAt!==null&&(!Number.isSafeInteger(resetAt)||resetAt<=now()))throw err('한도 그룹, 구간 이름, 0~100 잔여 %, 미래 초기화 시각을 확인하세요.')
       const s=load(),ws=(s.quotas[pool]||[]).filter(w=>w.label!==label.trim());if(ws.length>=50)throw err('한도 구간이 너무 많습니다.')
       ws.push({label:label.trim(),remaining,resetAt,observedAt:now(),source:'manual',denied:false});s.quotas[pool]=ws;persist(file,s);return quotaView(ws,now())
     },
     codexQuota(windows) { if(!Array.isArray(windows)||!windows.length||windows.length>50||!windows.every(w=>validWindow(w)&&w.source==='codex-rpc'))throw err('Codex 한도 응답 형식을 확인하지 못했습니다.');const s=load();s.quotas['openai-chat-codex']=windows;persist(file,s);return quotaView(windows,now()) },
-    send({id,target,room,allowUnknown=false},machines) {
-      const s=load(),t=task(s,id);if(t.state!=='draft')throw err('초안 상태 작업만 전송할 수 있습니다. 자동 재전송하지 않습니다.',409)
-      const agents=context(s,machines)
+    send({id,target,room,allowUnknown=false},machines,controllerId) {
+      const s=load(),t=task(s,id,controllerId);if(t.state!=='draft')throw err('초안 상태 작업만 전송할 수 있습니다. 자동 재전송하지 않습니다.',409)
+      if(controllerId) {
+        if(allowUnknown)throw err('총괄은 미확인 한도를 우회할 수 없습니다.',403)
+        if(room!==undefined&&!controllerRoom(s,rooms.get(room),controllerId))throw err('총괄이 만든 대화방만 재사용할 수 있습니다.',403)
+        // Persisted intent counts even if delivery is uncertain, to cap accidental repeated dispatch from an agent.
+        if(s.tasks.filter(t=>t.controllerId===controllerId&&t.target?.sentAt>now()-60*60_000).length>=5)throw err('총괄의 시간당 전송 한도(5건)입니다.',429)
+      }
+      const agents=context(s,machines,controllerId)
       if(target==='auto') {
         // Owner explicitly requests auto-assignment. Do not send to unknown-quota or manual web targets.
         const choice=recommendations(agents,t.category).find(e=>e.availability==='ready'&&e.quota==='known'&&(room?e.rooms.includes(room):!e.requiresRoom))
@@ -153,7 +178,7 @@ export function crownCore({file,rooms,dispatch,now=Date.now}) {
       }
       const a=agents.find(a=>a.targets.some(e=>e.id===target)),e=a?.targets.find(e=>e.id===target)
       if(!a||!e||!recommendations([a],t.category).some(x=>x.target===target))throw err('현재 배정할 수 없는 에이전트입니다. plan으로 재확인하세요.',409)
-      if(a.quota.state!=='known'&&allowUnknown!==true)throw err('한도가 미확인/만료되었습니다. 확인 후 --allow-unknown으로 명시하세요.',409)
+      if(a.quota.state!=='known'&&(controllerId||allowUnknown!==true))throw err(controllerId?'한도가 미확인/만료되었습니다. 소유자가 확인하거나 직접 전송해야 합니다.':'한도가 미확인/만료되었습니다. 확인 후 --allow-unknown으로 명시하세요.',409)
       if(room!==undefined && (!/^[a-f0-9]{8}$/.test(room)||!e.rooms.includes(room)))throw err('지정한 에이전트의 유휴 1인 대화방만 재사용할 수 있습니다.',409)
       if(a.id==='gemini-agent'&&e.occupied&&!room)throw err('Gemini Agent 기존 방을 --room으로 명시하세요.',409)
       // Dispatch callback reserves a new/existing room without sending. Persist the intent BEFORE owner message.

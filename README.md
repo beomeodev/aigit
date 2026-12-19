@@ -125,3 +125,5 @@ MIT — see [LICENSE](LICENSE).
 ## CROWN Core (personal fork)
 
 Local owner-only agent registry, usage ledger, task routing and result review. See [CROWN Core](docs/crown-core.md).
+
+Dedicated controller MCP: [setup and tool reference](docs/crown-mcp.md).
