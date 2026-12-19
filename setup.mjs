@@ -13,6 +13,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { DIR, HOME, settings } from './settings.mjs'
 import { GEMINI_AGENT, GEMINI_AGENT_NAME, readAgentConfig } from './gemini-agent-config.mjs'
 import { telegramReady } from './telegram-bridge.mjs'
+import { readConfig as pickleSlackConfig } from './pickle-slack-common.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
 const NODE = process.execPath
@@ -26,6 +27,7 @@ export const SERVICES = {
   aside: { file: 'aside-bridge.mjs', args: ['run'], label: 'Aside' },
   pickle: { file: 'pickle-bridge.mjs', args: ['run'], label: '피클' },
   dots: { file: 'dots-bridge.mjs', args: ['run'], label: 'Dots' },
+  'pickle-slack': { file: 'pickle-slack-bridge.mjs', args: ['run'], label: '피클 (Slack 보고)' },
   telegram: { file: 'telegram-bridge.mjs', args: ['run'], label: 'Telegram' },
   toolbridge: { file: 'tool-bridge.mjs', args: ['run'], label: '도구 다리' },   // Claude Code·Codex·Gemini를 초대 목록에 띄우고 차례마다 돌린다(12-02)
 }
@@ -133,7 +135,7 @@ export function restartAll() {
   else spawn(c[0], c.slice(1), { detached: true, stdio: 'ignore' }).unref()
 }
 export function restartBridges() {
-  for (const k of ['muse', 'aside', 'pickle', 'dots', GEMINI_AGENT, 'telegram', 'toolbridge']) {
+  for (const k of ['muse', 'aside', 'pickle', 'dots', 'pickle-slack', GEMINI_AGENT, 'telegram', 'toolbridge']) {
     if (!installed(k)) continue
     if (MAC) spawnSync('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' })
     else if (WIN) { remove(k, { keepFile: true }); spawnSync('wscript', [vbsPath(k)], { stdio: 'ignore', windowsHide: true }) }
@@ -209,10 +211,11 @@ export async function connect(k, { inServer = false, interactive = false } = {})
   if (TOOLS[k]) { const msg = connectTool(k)   // 도구는 MCP 경로만 적으면 됨(서버는 도구가 처음 부를 때 뜸)
     if (['claude', 'codex', 'gemini', 'antigravity'].includes(k)) { if (!installed('server') && !inServer) await setup({ inServer }).catch(() => {}); ensureBridge('toolbridge') }   // 헤드리스 도구를 연결하면 도구 다리를 켠다(초대 목록에 뜨고 차례마다 돌린다)
     return msg }
-  if (!SERVICES[k] || k === 'server') throw new Error(`연결할 수 있는 것: muse, aside, pickle, gemini-agent, telegram, ${Object.keys(TOOLS).join(', ')}`)
+  if (!SERVICES[k] || k === 'server') throw new Error(`연결할 수 있는 것: muse, aside, pickle, pickle-slack, gemini-agent, telegram, ${Object.keys(TOOLS).join(', ')}`)
   const pre = installed('server') ? '' : await setup({ inServer })
   if (k === 'muse' || k === 'aside' || k === GEMINI_AGENT) { const a = asideState(); if (!a.ok) throw new Error(a.why) }
   if (k === GEMINI_AGENT && !readAgentConfig()) throw new Error('Gemini Agent 설정(gemini-agent.json)을 확인해 주세요.')
+  if (k === 'pickle-slack' && !pickleSlackConfig()) throw new Error('먼저 피클 Slack 브리지 configure를 완료하세요: docs/pickle-slack.md')
   if (k === 'telegram' && !telegramReady()) throw new Error('먼저 Telegram을 페어링하세요: docs/telegram.md')
   if (k === 'dots' && !dotsReady()) throw new Error('설정 화면의 Dots에서 슬랙 토큰을 넣고 닷과의 DM을 먼저 골라 주세요.')
   if (k === 'pickle') {
@@ -228,15 +231,15 @@ export async function connect(k, { inServer = false, interactive = false } = {})
 }
 export function disconnect(k) {
   if (TOOLS[k]) { const msg = connectTool(k, false); if (['claude', 'codex', 'gemini', 'antigravity'].includes(k) && !['claude', 'codex', 'gemini', 'antigravity'].some((t) => t !== k && which(TOOLS[t].bin)) && installed('toolbridge')) remove('toolbridge'); return msg }
-  if (!SERVICES[k] || k === 'server') throw new Error('뺄 수 있는 것: muse, aside, pickle, gemini-agent, telegram, ' + Object.keys(TOOLS).join(', '))
+  if (!SERVICES[k] || k === 'server') throw new Error('뺄 수 있는 것: muse, aside, pickle, pickle-slack, gemini-agent, telegram, ' + Object.keys(TOOLS).join(', '))
   remove(k); return `${SERVICES[k].label} 연결을 뺐습니다.`
 }
 export async function statusData() {
   const a = asideState(), h = await hello()
   return {
     server: { up: !!h, autostart: installed('server'), dir: DIR, version: h?.version || null },
-    agents: Object.fromEntries(['pickle', 'muse', 'aside', 'dots', GEMINI_AGENT, 'telegram'].map((k) => [k, { label: SERVICES[k].label, connected: installed(k), running: running(k),
-      ready: k === 'telegram' ? telegramReady() : k === GEMINI_AGENT ? a.ok && !!readAgentConfig() : k === 'pickle' ? pickleLogged() : k === 'dots' ? dotsReady() : a.ok, need: k === 'telegram' ? (telegramReady() ? null : 'pair') : k === GEMINI_AGENT && !readAgentConfig() ? 'config' : k === 'dots' ? (dotsReady() ? null : 'token') : k === 'pickle' ? (nodeOk() ? (pickleLogged() ? null : 'login') : 'node') : (a.ok ? null : a.need), why: k === 'telegram' ? (telegramReady() ? null : '페어링 필요') : k === GEMINI_AGENT && !readAgentConfig() ? 'Gemini Agent 설정 파일을 확인하세요.' : k === 'dots' ? null : k === 'pickle' ? (nodeOk() ? null : `Node 22.18 이상 필요(지금 ${process.versions.node})`) : (a.ok ? null : a.why) }])),
+    agents: Object.fromEntries(['pickle', 'muse', 'aside', 'dots', 'pickle-slack', GEMINI_AGENT, 'telegram'].map((k) => [k, { label: SERVICES[k].label, connected: installed(k), running: running(k),
+      ready: k === 'pickle-slack' ? !!pickleSlackConfig() : k === 'telegram' ? telegramReady() : k === GEMINI_AGENT ? a.ok && !!readAgentConfig() : k === 'pickle' ? pickleLogged() : k === 'dots' ? dotsReady() : a.ok, need: k === 'pickle-slack' ? (pickleSlackConfig() ? null : 'config') : k === 'telegram' ? (telegramReady() ? null : 'pair') : k === GEMINI_AGENT && !readAgentConfig() ? 'config' : k === 'dots' ? (dotsReady() ? null : 'token') : k === 'pickle' ? (nodeOk() ? (pickleLogged() ? null : 'login') : 'node') : (a.ok ? null : a.need), why: k === 'pickle-slack' ? (pickleSlackConfig() ? null : '피클 Slack 설정 필요') : k === 'telegram' ? (telegramReady() ? null : '페어링 필요') : k === GEMINI_AGENT && !readAgentConfig() ? 'Gemini Agent 설정 파일을 확인하세요.' : k === 'dots' ? null : k === 'pickle' ? (nodeOk() ? null : `Node 22.18 이상 필요(지금 ${process.versions.node})`) : (a.ok ? null : a.why) }])),
     tools: Object.fromEntries(Object.keys(TOOLS).map((k) => [k, { label: TOOLS[k].label, ...toolState(k) }])),
     node: process.versions.node, platform: process.platform, config: path.join(HOME, 'config.json'),
   }
