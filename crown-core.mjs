@@ -138,6 +138,7 @@ export function crownCore({file,rooms,dispatch,now=Date.now}) {
     return agents
   }
   return {
+    usage() { const s=load(); return Object.entries(PROVIDERS).map(([id,d])=>({id,name:d.name,pool:d.pool||id,quota:quotaView(s.quotas[d.pool||id],now())})) },
     snapshot(machines,controllerId) { const s=load();return {agents:publicAgents(context(s,machines,controllerId)),tasks:s.tasks.filter(t=>!controllerId||t.controllerId===controllerId).map(({text,history,...t})=>({...t,preview:text.slice(0,100)}))} },
     show(id,controllerId) { const s=load(),t=copy(task(s,id,controllerId));if(t.reply){const m=rooms.get(t.reply.room)?.messages.find(m=>m.n===t.reply?.n&&m.by===t.target?.pid&&m.kind==='talk');t.result=m?.text||null}return t },
     create({category,text,request_id},machines,controllerId,workflow) {

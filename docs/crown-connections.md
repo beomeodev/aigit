@@ -1,0 +1,93 @@
+# CROWN connection troubleshooting and acceptance
+
+The Telegram bridge is already paired on the owner's Mac. The owner reported a real
+Codex reply to Telegram, and earlier a real Gemini Agent/AIGIT smoke-test round trip.
+These are separate from verifying the remaining providers.
+
+## Apply the personal fork update (Mac only, when all rooms are idle)
+
+```zsh
+cd ~/aigit-gemini
+git pull --ff-only
+AIGIT_PREFIX="$(node --input-type=module -e 'import {settings} from "./settings.mjs"; console.log(settings().servicePrefix || "com.aigit.")')"
+for s in server toolbridge-bridge gemini-agent-bridge telegram-bridge; do
+  launchctl kickstart -k "gui/$(id -u)/${AIGIT_PREFIX}${s}"
+done
+node aigit.mjs connections
+```
+
+No need to pair Telegram again or recreate its rooms. If a service is not registered,
+use the appropriate existing `node aigit.mjs connect <name>` when idle after
+checking its prerequisites. `connect antigravity` also ensures the headless tool
+bridge is registered; avoid reconnecting MCP unnecessarily if the bridge already runs.
+Wait briefly for heartbeats before sending `/connections` and `/agents` in Telegram.
+
+- `/new N title` creates AND selects a separate room. `/add N` adds to the currently
+  selected room. `/use roomID` switches the destination; other subscriptions remain.
+- `/connections` is read-only. The diagnostic uses reported heartbeats and guest
+  configuration, not a new browser or model call. It does not prove a live reply.
+- `/usage` shows CROWN's stored quota observations and freshness, not a live
+  request to each provider. Unknown and stale values are deliberately not estimated.
+  Refresh Codex locally with `node aigit.mjs crown usage refresh codex`.
+- Gemini Agent: keep exactly one normal logged-in Agent tab in Aside. Reopening
+  the tab may require restarting the bridge (no automatic selection of a different
+  account/tab). If needed, run `node gemini-agent-bridge.mjs probe` locally.
+  Only one active AIGIT room at a time; reuse the existing room using `/use`.
+- Muse: use the Muse-containing room, then send `@뮤즈 다른 앱을 조회하지 말고 TG_OK만 답해 줘.`
+
+## Antigravity incoming dispatch
+
+AIGIT's original Antigravity MCP connection enables Antigravity to call AIGIT;
+the new tool bridge also advertises a native installed `agy` so AIGIT can call it.
+After restarting the tool bridge, invite **Antigravity** from `/agents` and send
+`@Antigravity 외부 앱이나 도구를 사용하지 말고 AGY_TEST_OK만 답해 줘.`
+If authentication is required, open `agy` locally and finish its normal login.
+
+The adapter invokes the documented one-shot CLI JSON mode, with a separate empty
+temporary workspace, plan mode, sandbox, strict tool permissions, wildcard denies
+for the documented file/web/command/MCP actions, slash command expansion disabled,
+explicit no Google AI credit fallback, a bounded timeout and no automatic retry.
+It does not edit the user's global Antigravity profile or resume other conversations.
+The standard user's currently selected model is used; the live CLI version and
+its actual permissions/settings behavior still require verification. This is an
+initial text-only reply adapter, not a general autonomous coding or external
+action executor. It is not a separate OS account/hard security boundary.
+
+Official reference:
+- https://antigravity.google/docs/cli/headless/
+- https://antigravity.google/docs/cli/reference/
+- https://antigravity.google/docs/permissions/
+
+## Dots (and Bird/Pickle) web/MCP route
+
+AIGIT already supports a dedicated **Dots (web)** guest preset with OAuth MCP.
+No new scraping, credential extraction, or unsupported Dots endpoint is needed.
+Its original Slack DM bridge is an alternative, not a prerequisite for web/MCP.
+
+1. First verify `tailscale serve status`, `tailscale funnel status` and
+   `node aigit.mjs web-check`. The latter reads the local ServeConfig only. It must
+   show 443 free or the exact AIGIT guest route. The private chess service on
+   9443 must remain tailnet-only and never be added to a public Funnel. The fork
+   now refuses to replace an occupied/unknown 443 mapping and refuses to turn off
+   unrelated 443/8443 routes. Do not concurrently change the Tailscale configuration.
+2. Open the local AIGIT UI and its settings. Only if the owner chooses to expose
+   the guest endpoint, enable Web access. It must target the guest-only port
+   (normally 48630), never the owner port (48610). If already configured, leave
+   the existing connection and guest credentials intact.
+3. Add **Dots (web)**, generating its own guest credential if needed. The existing
+   UI provides the MCP URL (normally the HTTPS guest address followed by /mcp).
+   Use the actual Dots/ChatGPT custom MCP interface with OAuth if the account
+   supports it. Enter the generated *guest* credential only in the authorization
+   screen. Never send an account password, owner token, guest credential or code
+   through Telegram/ChatGPT messages.
+4. In Telegram, refresh `/agents`, create a new isolated test room with Dots only,
+   and send a harmless owner request. Confirm that the actual Dots account can
+   read only its invited room and reply once. If synchronous reply or event
+   subscription is unavailable through the official UI, stop and report that
+   limitation; do not bypass it. A configured guest can appear in the list before
+   an actual authorized account has connected, so this is not proof of connectivity.
+5. For Bird, follow [Bird guest setup](bird-web.md). Pickle remains pending account
+   signup; do not enable or duplicate unrelated messaging/notification routes yet.
+
+No public connection has been enabled by this code update. Real sign-in, consent,
+public HTTPS choice, and a harmless device/account round trip remain owner-side steps.

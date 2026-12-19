@@ -6,6 +6,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { HOME } from './settings.mjs'
 import { called } from './room.mjs'
+import { formatConnections } from './connection-health.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
 const CONF = path.join(HOME, 'telegram.json'), STATE = path.join(HOME, 'telegram-state.json')
@@ -86,7 +87,7 @@ export function botClient(token, fetcher = fetch) {
 export function localApi(fetcher = fetch, tokenFile = path.join(HOME,'owner.token')) {
   return async (method, endpoint, body) => {
     // A closed allowlist, so no Telegram message can invoke configuration, payment, approval, file or arbitrary endpoints.
-    if (!((method === 'GET' && /^(hello|rooms|peers\?v=2|rooms\/[a-f0-9]{8}\?peek=1)$/.test(endpoint)) ||
+    if (!((method === 'GET' && /^(hello|rooms|connection-health|crown-usage|peers\?v=2|rooms\/[a-f0-9]{8}\?peek=1)$/.test(endpoint)) ||
       (method === 'POST' && /^(rooms|rooms\/[a-f0-9]{8}\/tell|rooms\/[a-f0-9]{8}\/add)$/.test(endpoint)))) throw new Error('허용되지 않은 AIGIT API')
     const token = fs.readFileSync(tokenFile,'utf8').trim()
     if (!token) throw new Error('AIGIT 소유자 인증 파일이 없습니다.')
@@ -132,9 +133,26 @@ export function messageText(r,m) {
   const body=String(m.text || '').replace(/(?:https?:\/\/[^\s<>]*[?&#](?:k|token|code|password|key)=[^\s<>]+)/gi,'[인증 링크 숨김]')
   return body ? label+body : null
 }
+// Never infer a fresh quota from an elapsed reset or an absent provider value.
+export function formatUsage(agents) {
+  const time=v=>Number.isSafeInteger(v)&&v>0?new Date(v).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}):'미확인'
+  const states={unknown:'미확인',stale:'관측 만료',known:'확인됨',exhausted:'한도 소진'}
+  const lines=['CROWN 사용 한도 (기록된 관측값 · 실시간 조회 아님)']
+  for(const a of agents.slice(0,20)){
+    const q=a.quota||{}, status=Object.hasOwn(states,q.state)?states[q.state]:'미확인'
+    lines.push(short(a.name,60)+': '+(q.state==='known'&&Number.isFinite(q.remaining)?q.remaining+'% 잔여':status))
+    for(const w of (q.windows||[]).slice(0,10)){
+      lines.push('  '+short(w.label,80)+' · '+w.remaining+'% 잔여'+(w.fresh?'':' (만료)')+' · '+(w.source==='codex-rpc'?'Codex 공식 조회':'수동 관측')+' · 관측 '+time(w.observedAt)+' · 초기화 '+time(w.resetAt))
+    }
+  }
+  lines.push('미확인·만료 값은 추정하지 않습니다.')
+  return lines.join('\n')
+}
 const HELP = `AIGIT 개인 관제봇 (텍스트 MVP)
 /rooms — 대화방 목록
 /agents — 초대 가능한 에이전트 목록
+/connections — Gemini·Antigravity·뮤즈·Dots 연결 진단
+/usage — 기록된 사용 한도 (조회 시각·만료 여부)
 /new 1,2 방 이름 — 새 방 만들기
 /use 방ID — 선택 및 앞으로의 글 구독
 /add 1,2 — 현재 방에 에이전트 추가
@@ -202,17 +220,22 @@ export function createController({config, state, save, api, bot, pace=wait}) {
       }
       case '/agents': {
         const list=(await api('GET','peers?v=2')).machines||[]
-        state.peers=list.flatMap(m=>(m.sessions||[]).filter(s=>typeof(s.machine||m.id)==='string'&&typeof s.key==='string'&&s.key&&(s.machine||m.id)!=='tool').map(s=>({machine:s.machine||m.id,key:s.key,name:short(s.name),status:short(s.status,35)}))).slice(0,MAX_PEERS)
+        state.peers=list.flatMap(m=>(m.sessions||[]).filter(s=>typeof(s.machine||m.id)==='string'&&typeof s.key==='string'&&s.key&&(s.machine||m.id)!=='tool').map(s=>({machine:s.machine||m.id,key:s.key,name:short(s.name),status:(s.machine||m.id)==='web'?'웹/MCP 손님':short(s.status,35)}))).slice(0,MAX_PEERS)
         save()
-        return send(state.peers.length?'초대 가능 목록\n'+state.peers.map((p,i)=>(i+1)+'. '+p.name+' ('+p.status+')').join('\n')+'\n/new 번호 방 이름 또는 /add 번호':'초대 가능한 에이전트가 없습니다. AIGIT 설정과 연결 상태를 확인하세요.')
+        return send(state.peers.length?'초대 가능 목록\n'+state.peers.map((p,i)=>(i+1)+'. '+p.name+' ('+p.status+')').join('\n')+'\n/new 번호 방 이름 또는 /add 번호\n목록에 없는 에이전트는 /connections':'초대 가능한 에이전트가 없습니다. /connections 로 연결 상태를 확인하세요.')
       }
+      case '/usage': {
+        const {agents=[]}=await api('GET','crown-usage')
+        return send(formatUsage(agents))
+      }
+      case '/connections': return send(formatConnections(await api('GET','connection-health')))
       case '/new': {
         const m=/^(\d+(?:,\d+){0,9})(?:\s+(.+))?$/.exec(args)
         if (!m) throw new Error('/agents 후 /new 1,2 방 이름')
         if(Object.keys(state.watch).length>=MAX_WATCH) throw new Error('구독 한도입니다. /mute 로 기존 방을 해제하세요.')
         const r=await api('POST','rooms',{kind:'chat',title:short(m[2],200)||undefined,who:selected(m[1])})
         if(!roomID(r.id)||r.kind!=='chat') throw new Error('대화방 생성 상태를 웹에서 확인하세요.')
-        watch(r);return send('새 대화방 '+title(r)+' ('+r.id+') 선택됨. 다음 메시지부터 지시를 전달합니다.')
+        watch(r);return send('새 대화방 '+title(r)+' ('+r.id+') 선택됨. 다음 메시지는 이 방으로 전달됩니다. 이전 방으로 돌아가려면 /rooms → /use 방ID')
       }
       case '/use': {
         const r=await room(args);watch(r);return send('선택: '+title(r)+' ('+r.id+')\n'+participants(r).map(p=>'@'+short(p.name.split(' - ')[0])).join(' · ')+'\n이제부터 새 글을 전달합니다.')
@@ -249,7 +272,10 @@ export function createController({config, state, save, api, bot, pace=wait}) {
       if(text.length>MAX_TEXT) throw new Error('6,000자 이내로 나눠 주세요.')
       const r=await current(), people=participants(r), ids=called(r,text)
       if (!people.length) throw new Error('대화방에 활성 참가자가 없습니다.')
-      if ((people.length>1 || text.startsWith('@')) && ids.length===0) throw new Error('응답자를 @이름 또는 @all로 명시하세요. /current')
+      if ((people.length>1 || text.startsWith('@')) && ids.length===0) {
+        const names=people.map(p=>'@'+short(p.name.split(' - ')[0],45)).slice(0,5).join(', ')
+        throw new Error('현재 방 '+title(r)+' ('+r.id+')의 응답자: '+names+'. 응답자를 명시하세요. 다른 방의 에이전트는 /rooms → /use 방ID. 지시는 전달되지 않았습니다.')
+      }
       // Only this verified owner's private chat can cause an owner-type message.
       await api('POST','rooms/'+r.id+'/tell',{text})
     } catch(e) {

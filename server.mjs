@@ -14,6 +14,7 @@ import { orcaSend } from './orca-relay.mjs'
 import { version as appVersion } from './app.mjs'
 import { startWebGuest, webStore, WEB_MUX, PRESETS, guestOf } from './webguest.mjs'
 import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from './pickle-passkey.mjs'
+import { normalizeGeminiProblem } from './connection-health.mjs'
 import { GEMINI_AGENT, GEMINI_AGENT_NAME } from './gemini-agent-config.mjs'
 import { crownCore } from './crown-core.mjs'
 import { readCodexQuota } from './crown-quota.mjs'
@@ -201,7 +202,7 @@ const webGuest = (key) => { const id = String(key || '').replace(/^web:/, '').re
 const TOOL = 'toolrun'; let toolSeen = 0, toolList = []   // 도구 다리(12-02): Claude Code·Codex·Gemini를 초대 목록에 띄우고 차례마다 그 도구를 돌린다
 const toolMachine = () => ({ id: TOOL, label: '도구', error: null, sessions: Date.now() - toolSeen < 60000 ? toolList.map((x) => ({ name: x.name, tool: x.tool, harness: x.harness, status: 'idle', program: true })) : [] })
 // Gemini Agent has one ongoing conversation. Only one open, non-archived AIGIT chat may use it.
-let geminiAgentSeen = 0, geminiAgentReady = false
+let geminiAgentSeen = 0, geminiAgentReady = false, geminiAgentProblem = 'checking'
 const geminiAgentMachine = () => ({ id: GEMINI_AGENT, sessions: geminiAgentReady && Date.now() - geminiAgentSeen < 35000 ? [{ name: GEMINI_AGENT_NAME, key: 'gemini-agent:personal', machine: GEMINI_AGENT, harness: GEMINI_AGENT, mux: 'Gemini Agent', status: 'idle', program: true }] : [] })
 const geminiAgentRooms = () => [...rooms.values()].filter(r => R.isChat(r) && !r.archived && r.status !== 'done' && r.people.some(p => p.machine === GEMINI_AGENT && ['invited','joined'].includes(p.state)))
 const activeGeminiSeat = (r,p) => !r.archived && r.status !== 'done' && ['invited','joined'].includes(p.state) && geminiAgentRooms().length === 1 && geminiAgentRooms()[0].id === r.id
@@ -397,6 +398,22 @@ http.createServer(async (q, s) => {
         default: throw bad('없는 CROWN 동작',404)
       }
     }
+    if (seg[1] === 'crown-usage') {
+      if(!isOwner) throw bad('권한 없음',403)
+      if(q.method!=='GET'||seg.length!==2) throw bad('없는 한도 조회 동작',404)
+      return send({agents:crown.usage()})
+    }
+    if (seg[1] === 'connection-health') {
+      if(!isOwner) throw bad('권한 없음',403)
+      if(q.method!=='GET'||seg.length!==2) throw bad('없는 연결 진단 동작',404)
+      const now=Date.now(), web=WEBS.read(), toolOnline=now-toolSeen<60000, liveGemini=now-geminiAgentSeen<35000, gr=geminiAgentRooms()
+      return send({
+        gemini:{state:!liveGemini?'offline':geminiAgentReady?'ready':'unready',problem:geminiAgentProblem,room:gr.length===1?gr[0].id:null},
+        tool:{online:toolOnline,antigravity:toolOnline&&toolList.some(t=>t.tool==='antigravity'&&t.harness==='antigravity')},
+        muse:{state:now-museSeen<35000?'online':profiles().muse?'configured':'offline'},
+        dots:{slack:now-dotsSeen<35000?'online':dotsCfg()?.channel?'configured':'unconfigured',web:!web.on?'disabled':WEBS.guests().some(g=>g.id==='dots')?'configured':'unconfigured'}
+      })
+    }
     if (seg[1] === 'peers' && (isOwner || isPlugin)) return send({ machines: u.searchParams.get('v') === '2' ? await peerList() : await withPickle() })
     if ((seg[1] === MUSE || seg[1] === PICKLE) && seg[2] === 'profile' && isOwner && q.method === 'POST') {
       const pr = profiles(), cur = pr[seg[1]] || {}, name = String(body.name || '').trim().slice(0, 40) || cur.name
@@ -424,7 +441,7 @@ http.createServer(async (q, s) => {
           if (q.method === 'GET' && !seg[3]) return send({ on: !!c.on, url: c.url || null, funnel: await T.funnelState(), guests: c.guests.map((g) => ({ id: g.id, name: g.name, user: g.user, hasPass: WEBS.ready(g) })), presets: Object.entries(PRESETS).map(([id, x]) => ({ id, name: x.name })) })
           if (q.method === 'POST' && seg[3] === 'on') {
             if (body.on) { const url = await T.funnelOn(PORT + 20); const n = WEBS.read(); n.on = true; n.url = url; WEBS.write(n); peerCache.at = 0; return send({ ok: true, url }) }
-            await T.funnelOff(); const n = WEBS.read(); n.on = false; n.url = null; WEBS.write(n); WEBS.endAll(); peerCache.at = 0; return send({ ok: true })
+            const n = WEBS.read(); n.on = false; n.url = null; WEBS.write(n); WEBS.endAll(); peerCache.at = 0; await T.funnelOff(); return send({ ok: true })
           }
           if (q.method === 'POST' && seg[3] === 'guest') { WEBS.add(gid); peerCache.at = 0; return send({ ok: true, id: gid, ...WEBS.newPass(gid) }) }
           if (q.method === 'POST' && seg[3] === 'pass') return send({ ok: true, id: gid, ...WEBS.newPass(gid) })
@@ -465,7 +482,7 @@ http.createServer(async (q, s) => {
       throw bad('없는 설정 주소', 404)
     }
     if (seg[1] === GEMINI_AGENT && isOwner) { // owner-only local browser bridge; no public guest endpoint
-      if (q.method === 'POST') { geminiAgentSeen = Date.now(); geminiAgentReady = body.ready === true }
+      if (q.method === 'POST') { geminiAgentSeen = Date.now(); geminiAgentReady = body.ready === true; geminiAgentProblem = normalizeGeminiProblem(body.problem) }
       const rs = geminiAgentRooms(); if (rs.length !== 1) return send({ seats: [], conflict: rs.length > 1 })
       const r = rs[0]; return send({ seats: r.ready ? r.people.filter(p => p.machine === GEMINI_AGENT && ['invited','joined'].includes(p.state)).map(p => ({ room:r.id, pid:p.id, name:p.name, code:`${PORT}.${r.id}.${p.token}` })) : [] })
     }

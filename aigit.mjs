@@ -15,7 +15,7 @@ import { ensureApp, version } from './app.mjs'
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
 const sleep = (ms) => new Promise((k) => setTimeout(k, ms))
 const die = (m) => { console.error(m); process.exit(1) }
-const HELP = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 6).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\nCROWN: aigit crown help'
+const HELP = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 6).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n연결 진단: aigit connections | aigit web-check\nCROWN: aigit crown help'
 
 async function req(method, p, body, { port = PORT, token = '', ms = 40000 } = {}) {
   const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { 'content-type': 'application/json', 'x-agenttalk': token }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(ms) })
@@ -98,6 +98,8 @@ async function main(a) {
     process.exit(r.status ?? 1)
   }
   if (['setup', 'connect', 'disconnect', 'status', 'uninstall'].includes(c)) { const { run } = await import('./setup.mjs'); return run(a) }
+  if (c === 'web-check') { const { funnelCheck } = await import('./tailscale.mjs'); const h=await funnelCheck(); const msg={free:'비어 있음',guest:'AIGIT 게스트 전용 공개 경로',occupied:'다른 경로 있음 (변경 금지)',unknown:'설정 확인 불가 (변경 금지)'}; return console.log('Tailscale 읽기 전용 확인\n443: '+msg[h.https443]+'\n8443: '+msg[h.https8443]) }
+  if (c === 'connections') { const { formatConnections } = await import('./connection-health.mjs'); return console.log(formatConnections(await owner('GET','/api/connection-health'))) }
   if (c === 'crown') { const { runCrown } = await import('./crown-cli.mjs'); return runCrown(a.slice(1), owner) }
   if (c === 'open') { await up(); return openUrl(`http://127.0.0.1:${PORT}/#${ownerTok()}`) }
   if (c === 'desk') {

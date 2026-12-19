@@ -8,6 +8,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { HOME, ownerName } from './settings.mjs'
+import { runAntigravity } from './antigravity-headless.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
 const LOCK = path.join(HOME, 'tool-bridge.pid'), LOG = path.join(HOME, 'tool-bridge.log')
@@ -41,12 +42,13 @@ const run1 = (bin, args, { input, ms = CALL_MS, cwd } = {}) => new Promise((ok) 
 const TOOLS = {
   claude: { label: 'Claude Code', bin: 'claude', harness: 'claude', run: async (bin, prompt) => { const r = await run1(bin, ['-p', prompt]); return r.timeout ? { error: '시간 초과' } : { text: (r.out || '').trim() } } },
   codex: { label: 'Codex', bin: 'codex', harness: 'codex', run: async (bin, prompt) => { const f = path.join(os.tmpdir(), 'codex-' + crypto.randomUUID() + '.txt'); const r = await run1(bin, ['exec', '--skip-git-repo-check', '-o', f, prompt]); let text = ''; try { text = fs.readFileSync(f, 'utf8').trim() } catch {} finally { try { fs.unlinkSync(f) } catch {} } return r.timeout ? { error: '시간 초과' } : { text: text || (r.out || '').trim() } } },
+  antigravity: { label: 'Antigravity', bin: 'agy', harness: 'antigravity', run: runAntigravity },
   gemini: { label: 'Gemini CLI', bin: 'gemini', harness: 'gemini', run: async (bin, prompt) => { const r = await run1(bin, ['-p', prompt]); return r.timeout ? { error: '시간 초과' } : { text: (r.out || '').trim() } } },
 }
 // 이 PC가 돌릴 수 있는 도구: CLI가 있고(연결했으면 있음) 헤드리스로 검증된 것만
 function available() {
   const out = []
-  for (const [id, t] of Object.entries(TOOLS)) { const bin = which(t.bin); if (bin) out.push({ tool: id, name: t.label, harness: t.harness, bin }) }
+  for (const [id, t] of Object.entries(TOOLS)) { const bin = which(t.bin); if (bin && (id !== 'antigravity' || !/\.(cmd|bat)$/i.test(bin))) out.push({ tool: id, name: t.label, harness: t.harness, bin }) }
   return out
 }
 const RULE = `[에이지트 대화방에서 온 글]
@@ -61,7 +63,6 @@ function natural(x) {
 const chain = new Map()   // 도구마다 한 번에 하나씩(토큰·요금 아끼기)
 function one(tool, fn) { const prev = chain.get(tool) || Promise.resolve(); const job = prev.then(fn, fn); chain.set(tool, job.catch(() => {})); return job }
 
-const BINS = Object.fromEntries(available().map((a) => [a.tool, a.bin]))
 async function seat(s) {
   const tok = s.code.split('.').slice(2).join('.'), base = `/api/rooms/${s.room}`
   const def = Object.values(TOOLS).find((t) => t.label === s.name) || TOOLS[s.tool]; const tid = def ? Object.keys(TOOLS).find((k) => TOOLS[k] === def) : null
@@ -72,12 +73,12 @@ async function seat(s) {
     try { x = await api('GET', `${base}/wait`, { token: tok }); fails = 0 } catch (e) { if (++fails > 5) break; await sleep(3000); continue }
     if (x.state === 'done') { log('방 끝', s.room); break }
     if (x.state !== 'turn') continue
-    const bin = BINS[tid]; if (!def || !bin) { await post('pass'); continue }
+    const bin = available().find(a => a.tool === tid)?.bin; if (!def || !bin) { await post('pass'); continue }
     const job = one(tid, () => def.run(bin, natural(x)))
     const t = await Promise.race([job.then((r) => ({ r }), (e) => ({ e })), sleep(REPLY_MS).then(() => null)])
     if (!t) {   // 아직 도는 중: 차례 넘기고 끝나면 따로 올림
       await post('say', `(${s.name}가 아직 생각 중입니다. 끝나면 답을 올리겠습니다)`)
-      job.then((r) => { const out = (r.text || '').trim(); if (out) post('aside', out.length > MAX_OUT ? out.slice(0, MAX_OUT) + '…' : out) }, (e) => post('aside', `(${s.name}에 묻지 못했습니다: ${e.message})`))
+      job.then((r) => { const out = r.error ? `(${s.name} ${r.error})` : (r.text || '').trim(); if (out) post('aside', out.length > MAX_OUT ? out.slice(0, MAX_OUT) + '…' : out) }, (e) => post('aside', `(${s.name}에 묻지 못했습니다: ${e.message})`))
       log('차례 처리', s.room, '도는 중으로 넘김'); continue
     }
     const out = t.e ? `(${s.name}에 묻지 못했습니다: ${t.e.message})` : t.r?.error ? `(${s.name} ${t.r.error})` : (t.r?.text || '').trim()

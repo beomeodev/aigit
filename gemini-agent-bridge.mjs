@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { HOME, ownerName } from './settings.mjs'
+import { normalizeGeminiProblem } from './connection-health.mjs'
 import { readAgentConfig, writeAgentConfig, validateAgentUrl, configPath } from './gemini-agent-config.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
@@ -15,7 +16,7 @@ const ASIDE = process.env.ASIDE_BIN || (fs.existsSync(localAside) ? localAside :
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const hash = value => createHash('sha256').update(String(value)).digest('hex')
 const LIMIT = 5800, REPLY_MS = 210000, QUIET_MS = 3500
-const err = msg => Object.assign(new Error(msg), { bridge: true })
+const err = (msg, problem='unknown') => Object.assign(new Error(msg), { bridge: true, problem })
 const safeError = e => e?.bridge ? e.message : 'Gemini Agent 연결 또는 화면을 확인할 수 없습니다.'
 
 // Only explicit owner messages are requests; other messages are quoted, untrusted reference.
@@ -58,11 +59,11 @@ export function pageState(selectors, marker = '', diagnostic = false) {
 export function checkedState(s, cfg, { requireSend = false, empty = false } = {}) {
   let same = false
   try { same = validateAgentUrl(s.url) === cfg.url } catch {}
-  if (!same || !s.markerOk) throw err('Agent 전용 탭이 아닙니다. Aside에서 Gemini Agent를 열고 로그인해 주세요.')
-  if (s.composer !== 1) throw err('Gemini Agent 입력창을 하나로 식별하지 못했습니다. probe 결과를 확인해 주세요.')
-  if (s.response < 1) throw err('Gemini Agent 응답 영역을 확인하지 못했습니다. 기존 대화가 있는 상태에서 probe로 선택자를 확인해 주세요.')
-  if (empty && s.busy) throw err('Gemini Agent가 이미 응답 중입니다. 끝난 뒤 다시 요청해 주세요.')
-  if (empty && s.draft) throw err('Gemini Agent에 작성 중인 글이 있어 건드리지 않았습니다.')
+  if (!same || !s.markerOk) throw err('Agent 전용 탭이 아닙니다. Aside에서 Gemini Agent를 열고 로그인해 주세요.','wrong_page')
+  if (s.composer !== 1) throw err('Gemini Agent 입력창을 하나로 식별하지 못했습니다. probe 결과를 확인해 주세요.','composer')
+  if (s.response < 1) throw err('Gemini Agent 응답 영역을 확인하지 못했습니다. 기존 대화가 있는 상태에서 probe로 선택자를 확인해 주세요.','response')
+  if (empty && s.busy) throw err('Gemini Agent가 이미 응답 중입니다. 끝난 뒤 다시 요청해 주세요.','busy')
+  if (empty && s.draft) throw err('Gemini Agent에 작성 중인 글이 있어 건드리지 않았습니다.','draft')
   if (requireSend && (s.send !== 1 || !s.sendEnabled || s.busy)) throw err('Gemini Agent 보내기 버튼이 준비되지 않았습니다. 자동 재전송하지 않습니다.')
   return s
 }
@@ -80,17 +81,17 @@ export class AsideRepl {
       const c = spawn(this.bin, ['repl'], { stdio: ['pipe', 'pipe', 'pipe'] }); this.child = c
       let stdout = '', done = false
       const finish = (error, value) => { if (done) return; done = true; clearTimeout(timer); if (this.child === c) this.child = null; error ? reject(error) : resolve(value) }
-      const timer = setTimeout(() => { finish(err('Aside REPL 응답 시간이 초과되었습니다.')); c.kill() }, timeout)
+      const timer = setTimeout(() => { finish(err('Aside REPL 응답 시간이 초과되었습니다.','aside')); c.kill() }, timeout)
       c.stdout.on('data', chunk => { stdout += chunk.toString(); if (stdout.length > 1000000) { finish(err('Aside 응답이 너무 큽니다.')); c.kill() } })
       c.stderr.on('data', () => {}) // don't log raw browser or credential details
-      c.on('error', () => finish(err('Aside CLI 실행 파일을 열 수 없습니다.')))
+      c.on('error', () => finish(err('Aside CLI 실행 파일을 열 수 없습니다.','aside')))
       c.stdin.on('error', () => { finish(err('Aside REPL에 명령을 전달할 수 없습니다.')); c.kill() })
       c.on('close', code => {
         if (done) return
         const output = stdout.replace(/\x1b\[[0-9;]*m/g, '')
         const result = output.split(/\r?\n/).map(line => new RegExp('@@'+id+'([:!])(.*)$').exec(line)).find(Boolean)
-        if (code !== 0 || !result) return finish(err('Aside REPL 실행 결과를 확인할 수 없습니다.'))
-        if (result[1] === '!') return finish(err('Aside에서 Gemini 화면 동작을 완료하지 못했습니다.'))
+        if (code !== 0 || !result) return finish(err('Aside REPL 실행 결과를 확인할 수 없습니다.','aside'))
+        if (result[1] === '!') return finish(err('Aside에서 Gemini 화면 동작을 완료하지 못했습니다.','aside'))
         try { finish(null, JSON.parse(result[2])) } catch { finish(err('Aside 응답 형식을 확인할 수 없습니다.')) }
       })
       // Close stdin so the installed Aside CLI can execute the script immediately.
@@ -109,9 +110,9 @@ export class AgentBrowser {
     return `const allowed=${allowed}; const pinned=${pinned}; const valid=raw=>{try{const u=new URL(raw);return u.origin+u.pathname.replace(/\\/$/,'')===allowed&&!u.hash&&[...u.searchParams].every(([k,v])=>k==='pli'&&v==='1')}catch{return false}}; const tabsHere=(await listBrowserTabs()).filter(t=>typeof t.targetId==='string'&&valid(t.url)); const picks=pinned?tabsHere.filter(t=>t.targetId===pinned):tabsHere; if(picks.length!==1)return {problem:pinned?'tab_changed':tabsHere.length?'multiple_tabs':'no_tab'}; const chosen=picks[0]; const ga=await attachBrowserTab(chosen.targetId); if(!valid(ga.url()))return {problem:'tab_changed'};`
   }
   checkAttach(result) {
-    if (result?.problem === 'no_tab') throw err('Aside에서 로그인된 Gemini Agent(/agent) 탭을 직접 열어 주세요.')
-    if (result?.problem === 'multiple_tabs') throw err('Aside에 Gemini Agent 탭이 여러 개 있습니다. 하나만 남겨 주세요.')
-    if (result?.problem === 'tab_changed') throw err('처음 선택한 Gemini Agent 탭이 바뀌었습니다. 원래 탭을 열고 브리지를 다시 시작해 주세요.')
+    if (result?.problem === 'no_tab') throw err('Aside에서 로그인된 Gemini Agent(/agent) 탭을 직접 열어 주세요.','no_tab')
+    if (result?.problem === 'multiple_tabs') throw err('Aside에 Gemini Agent 탭이 여러 개 있습니다. 하나만 남겨 주세요.','multiple_tabs')
+    if (result?.problem === 'tab_changed') throw err('처음 선택한 Gemini Agent 탭이 바뀌었습니다. 원래 탭을 열고 브리지를 다시 시작해 주세요.','tab_changed')
     return result
   }
   async snapshot(marker = '', diagnostic = false) {
@@ -185,13 +186,13 @@ async function run() {
   fs.mkdirSync(HOME, { recursive:true, mode:0o700 }); const lock=path.join(HOME,'gemini-agent-bridge.pid')
   try { const pid=Number(fs.readFileSync(lock,'utf8')); if (pid && pid!==process.pid) { process.kill(pid,0); throw err('Gemini Agent 브리지가 이미 실행 중입니다.') } } catch(e) { if(e.bridge || e.code==='EPERM') throw e }
   fs.writeFileSync(lock,String(process.pid),{mode:0o600})
-  const browser=new AgentBrowser(cfg), j=journal(); let ready=false, seat=null, stopping=false
+  const browser=new AgentBrowser(cfg), j=journal(); let ready=false, problem='checking', seat=null, stopping=false
   const clean=()=>{ stopping=true; browser.close(); try{ if(fs.readFileSync(lock,'utf8')===String(process.pid))fs.unlinkSync(lock) }catch{} }
   process.on('exit',clean); for(const sig of ['SIGINT','SIGTERM'])process.on(sig,()=>{clean();process.exit(0)})
-  const heartbeat=async()=>{try{return await api('POST','/api/gemini-agent',{ready})}catch{return {seats:[]}}}
+  const heartbeat=async()=>{try{return await api('POST','/api/gemini-agent',{ready,problem})}catch{return {seats:[]}}}
   const timer=setInterval(()=>{heartbeat()},8000); timer.unref()
   let lastProblem=''
-  const check=async()=>{try{await browser.status();ready=true;lastProblem=''}catch(e){ready=false; const m=safeError(e); if(m!==lastProblem){console.log(m);lastProblem=m}}}
+  const check=async()=>{try{await browser.status();ready=true;problem='checking';lastProblem=''}catch(e){ready=false;problem=normalizeGeminiProblem(e?.problem); const m=safeError(e); if(m!==lastProblem){console.log(m);lastProblem=m}}}
   try {
     while(!stopping){
       if(!seat) await check()

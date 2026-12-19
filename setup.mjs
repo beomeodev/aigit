@@ -207,7 +207,7 @@ export async function setup({ inServer = false } = {}) {
 }
 export async function connect(k, { inServer = false, interactive = false } = {}) {
   if (TOOLS[k]) { const msg = connectTool(k)   // 도구는 MCP 경로만 적으면 됨(서버는 도구가 처음 부를 때 뜸)
-    if (['claude', 'codex', 'gemini'].includes(k)) { if (!installed('server') && !inServer) await setup({ inServer }).catch(() => {}); ensureBridge('toolbridge') }   // 헤드리스 도구를 연결하면 도구 다리를 켠다(초대 목록에 뜨고 차례마다 돌린다)
+    if (['claude', 'codex', 'gemini', 'antigravity'].includes(k)) { if (!installed('server') && !inServer) await setup({ inServer }).catch(() => {}); ensureBridge('toolbridge') }   // 헤드리스 도구를 연결하면 도구 다리를 켠다(초대 목록에 뜨고 차례마다 돌린다)
     return msg }
   if (!SERVICES[k] || k === 'server') throw new Error(`연결할 수 있는 것: muse, aside, pickle, gemini-agent, telegram, ${Object.keys(TOOLS).join(', ')}`)
   const pre = installed('server') ? '' : await setup({ inServer })
@@ -227,7 +227,7 @@ export async function connect(k, { inServer = false, interactive = false } = {})
   return [pre, `${SERVICES[k].label}를 연결했습니다.${k === 'muse' ? ' Aside 브라우저에서 muse.ai에 로그인되어 있어야 대화합니다.' : k === GEMINI_AGENT ? ' Aside에서 gemini.google.com/agent에 로그인하세요. 화면을 확인한 뒤 초대 목록에 표시됩니다.' : ''}`].filter(Boolean).join('\n')
 }
 export function disconnect(k) {
-  if (TOOLS[k]) { const msg = connectTool(k, false); if (['claude', 'codex', 'gemini'].includes(k) && !['claude', 'codex', 'gemini'].some((t) => t !== k && which(TOOLS[t].bin)) && installed('toolbridge')) remove('toolbridge'); return msg }
+  if (TOOLS[k]) { const msg = connectTool(k, false); if (['claude', 'codex', 'gemini', 'antigravity'].includes(k) && !['claude', 'codex', 'gemini', 'antigravity'].some((t) => t !== k && which(TOOLS[t].bin)) && installed('toolbridge')) remove('toolbridge'); return msg }
   if (!SERVICES[k] || k === 'server') throw new Error('뺄 수 있는 것: muse, aside, pickle, gemini-agent, telegram, ' + Object.keys(TOOLS).join(', '))
   remove(k); return `${SERVICES[k].label} 연결을 뺐습니다.`
 }

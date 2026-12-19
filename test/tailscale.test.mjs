@@ -11,8 +11,9 @@ fs.writeFileSync(fake, `#!/bin/sh
 echo "$*" >> "${log}"
 case "$1" in
   version) echo 1.0;;
-  status) echo '{"BackendState":"Running","Self":{"HostName":"me","DNSName":"me.tail.ts.net."},"Peer":{"a":{"HostName":"box","DNSName":"box.tail.ts.net.","OS":"linux","Online":true,"TailscaleIPs":["100.1.1.1"]},"b":{"HostName":"phone","DNSName":"phone.tail.ts.net.","OS":"iOS","Online":true}}}';;
-  serve) case "$*" in *--https=*http://*) [ -n "$FAIL_HTTPS" ] && { echo "certs off" >&2; exit 1; }; exit 0;; *) exit 0;; esac;;
+  status) echo '{"BackendState":"Running","Self":{"HostName":"me","DNSName":"me.tail.ts.net.","Capabilities":["funnel"]},"Peer":{"a":{"HostName":"box","DNSName":"box.tail.ts.net.","OS":"linux","Online":true,"TailscaleIPs":["100.1.1.1"]},"b":{"HostName":"phone","DNSName":"phone.tail.ts.net.","OS":"iOS","Online":true}}}';;
+  serve) case "$*" in "serve status --json") if [ -n "$TS_CONFIG" ]; then printf '%s\n' "$TS_CONFIG"; else echo '{}'; fi;; *--https=*http://*) [ -n "$FAIL_HTTPS" ] && { echo "certs off" >&2; exit 1; }; exit 0;; *) exit 0;; esac;;
+  funnel) exit 0;;
 esac
 `, { mode: 0o755 })
 process.env.TAILSCALE_CLI = fake
@@ -34,3 +35,31 @@ test('tailnet에 https가 꺼져 있으면 http로', async () => {
   process.env.FAIL_HTTPS = '1'; try { assert.equal(await T.serveOn(), 'http://me.tail.ts.net:48620/') } finally { delete process.env.FAIL_HTTPS; await T.serveOff() }
 })
 test('QR은 svg', () => { assert.match(T.qrSvg('https://me.tail.ts.net:48610/#abc'), /^<svg/) })
+
+const guest=(p=443,target=48630)=>({TCP:{[p]:{HTTPS:true}},Web:{['me.tail.ts.net:'+p]:{Handlers:{'/':{Proxy:'http://127.0.0.1:'+target}}}},AllowFunnel:{['me.tail.ts.net:'+p]:true}})
+const privateChess={TCP:{443:{HTTPS:true}},Web:{'me.tail.ts.net:443':{Handlers:{'/':{Proxy:'http://127.0.0.1:4317'}}}}}
+test('guest Funnel preflight refuses existing private, mixed, foreground or unknown routes',()=>{
+  assert.equal(T.guestPortState({},443,48630),'free')
+  assert.equal(T.guestPortState(guest(),443,48630),'guest')
+  assert.equal(T.guestPortState(privateChess,443,48630),'occupied')
+  const mixed=guest();mixed.Web['me.tail.ts.net:443'].Handlers['/chess']={Proxy:'http://127.0.0.1:4317'}
+  assert.equal(T.guestPortState(mixed,443,48630),'occupied')
+  assert.equal(T.guestPortState({Foreground:{session:guest()}},443,48630),'occupied')
+  assert.equal(T.guestPortState({unexpected:{}},443,48630),'unknown')
+  assert.equal(T.guestPortState(guest(9443,4317),443,48630),'free')
+})
+test('guest Funnel on and off never change another service or owner port',async()=>{
+  const lines=()=>fs.readFileSync(log,'utf8').split('\n')
+  try{
+    process.env.TS_CONFIG=JSON.stringify(privateChess);let before=lines().length
+    await assert.rejects(T.funnelOn(48630),/443/)
+    assert.ok(!lines().slice(before-1).some(l=>l.startsWith('funnel --bg')))
+    await assert.rejects(T.funnelOn(48610),/게스트 전용/)
+    process.env.TS_CONFIG=JSON.stringify(guest(9443,4317))
+    assert.equal(await T.funnelOn(48630),'https://me.tail.ts.net/')
+    const combined=guest();combined.TCP[8443]={HTTPS:true};combined.Web['me.tail.ts.net:8443']={Handlers:{'/':{Proxy:'http://127.0.0.1:4317'}}};combined.AllowFunnel['me.tail.ts.net:8443']=true
+    process.env.TS_CONFIG=JSON.stringify(combined);before=lines().length;await T.funnelOff()
+    const after=lines().slice(before-1)
+    assert.ok(after.includes('funnel --https=443 off'));assert.ok(!after.includes('funnel --https=8443 off'))
+  }finally{delete process.env.TS_CONFIG}
+})

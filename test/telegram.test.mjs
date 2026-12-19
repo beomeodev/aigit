@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {spawn} from 'node:child_process'
 import net from 'node:net'
-import {createController,isPrivateOwner,splitText,messageText,pairBot,localApi,botClient} from '../telegram-bridge.mjs'
+import {createController,isPrivateOwner,splitText,messageText,pairBot,localApi,botClient,formatUsage} from '../telegram-bridge.mjs'
 
 const conf={token:'12345:abcdefghijklmnopqrstuvwx',botId:12345,userId:42,chatId:42,offset:1}
 const msg=(id,text,override={})=>({update_id:id,message:{text,from:{id:42,is_bot:false},chat:{id:42,type:'private'},...override}})
@@ -61,6 +61,16 @@ test('multiple participants require explicit known mention; ambiguous or unknown
   await ctrl.handle(msg(4,'@Codex 안녕'));assert.equal(calls.filter(c=>c.endpoint.endsWith('/tell')).length,1)
   assert.match(out.join(' '),/응답자를/)
 })
+test('wrong-room error identifies the selected room without forwarding to other rooms',async()=>{
+  const {ctrl,calls,out,room}=fixture();room.title='Codex';room.people=[{id:'c',name:'Codex',state:'joined'}]
+  await ctrl.handle(msg(1,'/use '+room.id));await ctrl.handle(msg(2,'@뮤즈 TG_OK'))
+  assert.ok(!calls.some(c=>c.endpoint.endsWith('/tell')))
+  assert.match(out.at(-1),/현재 방 Codex.*@Codex/);assert.match(out.at(-1),/지시는 전달되지 않았습니다/)
+})
+test('usage summary distinguishes absent, stale and known quotas with no fabricated reset',()=>{
+  const output=formatUsage([{name:'Gemini Agent',quota:{state:'unknown',remaining:null,windows:[]}},{name:'Codex',quota:{state:'stale',remaining:null,windows:[{label:'weekly',remaining:81,observedAt:1000,resetAt:null,source:'codex-rpc',fresh:false}]}},{name:'Antigravity',quota:{state:'known',remaining:40,windows:[]}}])
+  assert.match(output,/Gemini Agent: 미확인/);assert.match(output,/Codex: 관측 만료/);assert.match(output,/81% 잔여 \(만료\)/);assert.match(output,/Antigravity: 40% 잔여/)
+})
 test('card relay redacts fields and auth links; Unicode text split without breaking surrogate pairs',()=>{
   const rendered=messageText(r,{n:2,kind:'card',from:'Pickle',text:'card secret',card:{password:'passSECRET',live:'private-url'}})
   assert.doesNotMatch(rendered,/card secret|passSECRET|private-url/)
@@ -102,6 +112,16 @@ test('real isolated AIGIT server: Telegram mock → owner → Gemini turn → ag
     const direct=async(method,ep,body,token=own)=>{const res=await fetch(base+ep,{method,headers:{'x-agenttalk':token,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});const j=await res.json();assert.ok(res.ok,JSON.stringify(j));return j}
     await direct('POST','gemini-agent',{ready:true})
     const s=state(),out=[]
+    const plug=fs.readFileSync(path.join(home,'plugin.token'),'utf8').trim()
+    for(const endpoint of ['connection-health','crown-usage']){
+      const denied=await fetch(base+endpoint,{headers:{'x-agenttalk':plug}});assert.equal(denied.status,403)
+      const deniedPost=await fetch(base+endpoint,{method:'POST',headers:{'x-agenttalk':own,'content-type':'application/json'},body:'{}'});assert.equal(deniedPost.status,404)
+    }
+    await direct('POST','gemini-agent',{ready:false,problem:'PRIVATE_UNTRUSTED_ERROR'})
+    assert.equal((await direct('GET','connection-health')).gemini.problem,'unknown')
+    await direct('POST','gemini-agent',{ready:false,problem:'multiple_tabs'})
+    assert.equal((await direct('GET','connection-health')).gemini.problem,'multiple_tabs')
+    await direct('POST','gemini-agent',{ready:true})
     const api=localApi((url,options)=>fetch(base+url.split('/api/')[1],options),path.join(home,'owner.token'))
     const ctrl=createController({config:conf,state:s,save(){},api,pace:async()=>{},bot:async(_,body)=>out.push(body.text)})
     await ctrl.handle(msg(1,'/agents'))
@@ -120,5 +140,8 @@ test('real isolated AIGIT server: Telegram mock → owner → Gemini turn → ag
     await ctrl.relay();await ctrl.relay()
     assert.equal(out.filter(x=>x.includes('Gemini Agent #')&&x.endsWith('TG_OK')).length,1)
     assert.equal((await direct('GET','rooms')).rooms.find(r=>r.id===s.current).unread,before)
+    await ctrl.handle(msg(4,'/connections'));assert.match(out.at(-1),/Gemini Agent: 초대 가능/);assert.match(out.at(-1),/기존 방 \/use/)
+    await ctrl.handle(msg(5,'/usage'));assert.match(out.at(-1),/Gemini Agent: 미확인/)
+
   }finally{const exit=new Promise(r=>server.once('exit',r));server.kill();await exit;fs.rmSync(home,{recursive:true,force:true})}
 })

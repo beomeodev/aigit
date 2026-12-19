@@ -59,11 +59,12 @@ Pending grouped device/account checks:
 - [ ] Pull the latest feature branch, restart AIGIT when idle, check status, confirm the pinned local checkout and disabled upstream auto-update.
 - [ ] Reconfirm Gemini Agent is visible and answer one harmless request after CROWN changes; avoid duplicate live tabs/rooms.
 - [ ] Query Codex via `crown usage refresh codex`; compare windows against official account usage. Inspect Antigravity via `crown usage inspect antigravity`; validate its actual JSON shape before writing an importer. Never send raw account data or secrets to another agent.
-- [ ] Verify CROWN registry shows actual dispatch routes versus connected MCP-only clients. Check Antigravity's available incoming work transport; do not assume MCP installation enables remote wake-up.
+- [ ] Verify CROWN registry shows actual dispatch routes versus connected MCP-only clients. Verify Antigravity's new native headless incoming route with a harmless actual reply; mocked CLI integration passes but real agy credentials and permissions are not yet tested.
 - [ ] Run a CROWN draft → plan (no send) → explicit dispatch → tagged response → result review; confirm saved state after restart. Try a known-exhausted and unknown-quota case without sending a real extra job.
 - [ ] Select a trusted total controller and register the dedicated CROWN stdio MCP only in its isolated client/profile. Verify plan-mode calls, scoped visibility, permission change/revocation, official Codex refresh, and one harmless delegated dispatch after enabling dispatch mode. Do not register in shared worker CLI profiles.
 - [ ] Collaboration: two real connected agents with fresh quota, harmless parallel/serial workflow, explicit result sharing, independent review, visible status and final owner review. Pause/restart/revoke to verify no new dispatch until reauthorized. Test unknown quota and blocked workflow without executing extra jobs.
-- [ ] Pair dedicated CROWN Telegram bot using the local one-time private pairing flow; confirm private owner only, /agents, /rooms, room selection, one harmless round trip and no replay/duplicates. Do not paste token or pairing code into chat.
+- [x] Owner paired CROWN Telegram bot and reported /agents, /new, room selection, and real Codex reply to Telegram.
+- [ ] Live verify /connections, /usage, multi-room selection, no replay/duplicates, and remaining agents. Do not paste token or pairing code into chat.
 - [ ] Verify guest-only Tailscale HTTPS/Funnel separation from the private chess service and owner AIGIT port before enabling any web guests. Do not expose the owner port.
 - [ ] Bird: dedicated web guest login, invited-room isolation, one BIRD-01/BIRD_OK response from the actual Bird app. No automated periodic checking unless native support is confirmed.
 - [ ] Dots: check actual account's custom MCP availability and dedicated guest configuration; test only an authorized minimal round trip. No browser extraction or unsupported endpoint.
@@ -99,3 +100,12 @@ Pending grouped device/account checks:
 - [ ] Priority rules, digest queue, delivery state and explicit owner-only settings. Never auto-approve requests or actions in cards.
 - [ ] Connect actual supported incoming event routes incrementally. AIGIT room replies and unrelated proactive provider notifications are distinct; do not scrape native notifications or assume every agent can push to AIGIT. Prefer a single authorized source for Gmail/Calendar events rather than asking every agent to monitor them.
 - [ ] Simulated duplicate/restart/error/privacy regression tests before real Telegram delivery or provider notification changes.
+
+# CROWN live connection follow-up
+
+- [x] Add Antigravity native CLI headless reply route (strict text-only permissions, no credit fallback, bounded timeout and JSON validation). Reuse the existing tool-bridge service and CROWN provider registry.
+- [x] Add safe owner-only connection diagnosis: Gemini tab/REPL/heartbeat, Antigravity tool heartbeat, Muse heartbeat and Dots web/Slack configuration. Add Telegram /connections and terminal connections.
+- [x] Improve Telegram wrong-room rejection, current room instructions and web guest labels. Add read-only /usage for saved quota observations; unknown/stale values stay unknown.
+- [x] Add read-only Tailscale web-check and fail-closed protection of occupied HTTPS 443/8443 routes for Dots/Bird/Pickle web guest setup. No automatic public exposure.
+- [x] Record exact Mac update and remaining live steps in docs/crown-connections.md.
+- [ ] Real device retest after pull/restart: verify Antigravity invitation and reply (documented CLI flags and permissions on installed version), Gemini readiness reason, Muse selected-room reply, Dots authorized MCP OAuth and guest isolation. No permissions or paid credit changes on actual accounts without explicit owner action.

@@ -29,7 +29,9 @@ This is an **owner-side, text-only MVP**. Telegram connects only to local AIGIT,
 ## Commands
 
 - `/rooms` — list open rooms and their IDs.
-- `/agents` — show currently invitable AIGIT agents with stable snapshot numbers; not every MCP-only client is invitable.
+- `/agents` — show currently invitable AIGIT agents with stable snapshot numbers; not every MCP-only client is invitable. Web guests are marked separately; configuration is not proof of login.
+- `/connections` — read-only Gemini/Antigravity/Muse/Dots bridge diagnosis.
+- `/usage` — read-only CROWN saved usage observations (not real-time provider queries).
 - `/new 1,2 Room name` — create and subscribe to a room; optional title.
 - `/use <roomID>` — select a room and subscribe only to **new** messages. Other subscribed rooms keep forwarding new messages until muted.
 - `/add 1,2` — add listed agents to the selected room.
@@ -54,3 +56,5 @@ This is an **owner-side, text-only MVP**. Telegram connects only to local AIGIT,
 node --test test/telegram.test.mjs
 npm test
 ```
+
+See [connection troubleshooting and acceptance](crown-connections.md) for pending real tests and Mac restart steps.

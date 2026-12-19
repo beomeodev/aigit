@@ -127,3 +127,5 @@ MIT — [LICENSE](LICENSE) 참고.
 총괄 전용 MCP: [연결 및 도구 사용법](docs/crown-mcp.md).
 
 다중 에이전트 협업: [워크플로우 구성 및 실행 규칙](docs/crown-collaboration.md).
+
+CROWN connection diagnostics / 연결 진단: [docs/crown-connections.md](docs/crown-connections.md).
