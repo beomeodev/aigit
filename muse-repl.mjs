@@ -14,10 +14,10 @@ export class MuseRepl {
   run(body, timeout=30000) {
     const task=this.chain.then(async()=>{
       const pinned=JSON.stringify(this.targetId)
-      const attach=`const pinned=${pinned}; const valid=raw=>{try{const u=new URL(raw);return u.origin==='https://muse.ai'&&!u.username&&!u.password}catch{return false}}; const tabs=(await listBrowserTabs()).filter(t=>typeof t.targetId==='string'&&valid(t.url)); if(tabs.length!==1)return {problem:tabs.length?'multiple_tabs':pinned?'tab_changed':'no_tab'}; const chosen=tabs[0]; if(pinned&&chosen.targetId!==pinned)return {problem:'tab_changed'}; const mp=await attachBrowserTab(chosen.targetId); if(!valid(mp.url()))return {problem:'wrong_page'};`
+      const attach=`const pinned=${pinned}; const valid=raw=>{try{const u=new URL(raw);return u.origin==='https://muse.ai'&&!u.username&&!u.password}catch{return false}}; const tabs=(await listBrowserTabs()).filter(t=>typeof t.targetId==='string'&&valid(t.url)); const picks=pinned?tabs.filter(t=>t.targetId===pinned):tabs; if(picks.length!==1)return {problem:pinned?'tab_changed':tabs.length?'multiple_tabs':'no_tab'}; const chosen=picks[0]; const mp=await attachBrowserTab(chosen.targetId); if(!valid(mp.url()))return {problem:'wrong_page'};`
       let res
       try{res=await this.transport.run(attach+` const value=await(async()=>{ ${body} })(); return {targetId:chosen.targetId,value}`,timeout)}
-      catch{throw museError('aside')}
+      catch(e){throw museError(typeof e?.problem==='string'&&e.problem.startsWith('aside')?e.problem:'aside')}
       if(res?.problem)throw museError(res.problem)
       if(typeof res?.targetId!=='string'||(this.targetId&&res.targetId!==this.targetId)||!Object.hasOwn(res,'value'))throw museError('tab_changed')
       this.targetId=res.targetId

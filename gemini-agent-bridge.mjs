@@ -7,7 +7,8 @@ import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { HOME, ownerName } from './settings.mjs'
-import { normalizeGeminiProblem } from './connection-health.mjs'
+import { normalizeGeminiProblem, ASIDE_PROBLEMS } from './connection-health.mjs'
+import { asideReplArgs, classifyAside, asideProblem } from './aside-target.mjs'
 import { readAgentConfig, writeAgentConfig, validateAgentUrl, configPath } from './gemini-agent-config.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
@@ -76,22 +77,23 @@ export class AsideRepl {
   run(body, timeout = 30000) {
     if (this.child) return Promise.reject(err('Gemini 브리지가 이미 동작 중입니다.'))
     const id = randomBytes(8).toString('hex')
-    const command = `try { const val = await (async () => { ${body.replace(/\n/g, ' ')} })(); console.log('@@${id}:' + JSON.stringify(val ?? null)) } catch { console.log('@@${id}!null') }`
+    const classify=classifyAside.toString().replace(/\n/g,' ')
+    const command = `try { const val = await (async () => { ${body.replace(/\n/g, ' ')} })(); console.log('@@${id}:' + JSON.stringify(val ?? null)) } catch(e) { console.log('@@${id}!' + JSON.stringify((${classify})(e?.message))) }`
     return new Promise((resolve, reject) => {
-      const c = spawn(this.bin, ['repl'], { stdio: ['pipe', 'pipe', 'pipe'] }); this.child = c
-      let stdout = '', done = false
+      const c = spawn(this.bin, asideReplArgs(), { stdio: ['pipe', 'pipe', 'pipe'] }); this.child = c
+      let stdout = '', stderr = '', done = false
       const finish = (error, value) => { if (done) return; done = true; clearTimeout(timer); if (this.child === c) this.child = null; error ? reject(error) : resolve(value) }
-      const timer = setTimeout(() => { finish(err('Aside REPL 응답 시간이 초과되었습니다.','aside')); c.kill() }, timeout)
+      const timer = setTimeout(() => { finish(err('Aside REPL 응답 시간이 초과되었습니다.','aside_timeout')); c.kill() }, timeout)
       c.stdout.on('data', chunk => { stdout += chunk.toString(); if (stdout.length > 1000000) { finish(err('Aside 응답이 너무 큽니다.')); c.kill() } })
-      c.stderr.on('data', () => {}) // don't log raw browser or credential details
+      c.stderr.on('data', chunk => { stderr=(stderr+chunk.toString()).slice(-12000) }) // never log raw stderr
       c.on('error', () => finish(err('Aside CLI 실행 파일을 열 수 없습니다.','aside')))
       c.stdin.on('error', () => { finish(err('Aside REPL에 명령을 전달할 수 없습니다.')); c.kill() })
       c.on('close', code => {
         if (done) return
         const output = stdout.replace(/\x1b\[[0-9;]*m/g, '')
         const result = output.split(/\r?\n/).map(line => new RegExp('@@'+id+'([:!])(.*)$').exec(line)).find(Boolean)
-        if (code !== 0 || !result) return finish(err('Aside REPL 실행 결과를 확인할 수 없습니다.','aside'))
-        if (result[1] === '!') return finish(err('Aside에서 Gemini 화면 동작을 완료하지 못했습니다.','aside'))
+        if (code !== 0 || !result) {const problem=classifyAside(stderr+' '+output);return finish(err(ASIDE_PROBLEMS[problem]||'Aside REPL 실행 결과를 확인할 수 없습니다.',problem))}
+        if (result[1] === '!') { let problem='aside';try{problem=asideProblem(JSON.parse(result[2]))}catch{};return finish(err(ASIDE_PROBLEMS[problem]||'Aside에서 화면 동작을 완료하지 못했습니다.',problem)) }
         try { finish(null, JSON.parse(result[2])) } catch { finish(err('Aside 응답 형식을 확인할 수 없습니다.')) }
       })
       // Close stdin so the installed Aside CLI can execute the script immediately.
@@ -124,7 +126,15 @@ export class AgentBrowser {
     this.targetId = result.targetId
     return result.state
   }
-  async status() { return checkedState(await this.snapshot(), this.cfg) }
+  async status({ reconnect=false }={}) {
+    try { return checkedState(await this.snapshot(), this.cfg) }
+    catch(e){
+      if(!reconnect||e?.problem!=='tab_changed'||!this.targetId)throw e
+      const previous=this.targetId;this.targetId=null
+      try{return checkedState(await this.snapshot(),this.cfg,{empty:true})}
+      catch(second){this.targetId=previous;throw second}
+    }
+  }
   async send(prompt) {
     const cfg = this.cfg
     checkedState(await this.snapshot(), cfg, { empty: true })
@@ -192,7 +202,7 @@ async function run() {
   const heartbeat=async()=>{try{return await api('POST','/api/gemini-agent',{ready,problem})}catch{return {seats:[]}}}
   const timer=setInterval(()=>{heartbeat()},8000); timer.unref()
   let lastProblem=''
-  const check=async()=>{try{await browser.status();ready=true;problem='checking';lastProblem=''}catch(e){ready=false;problem=normalizeGeminiProblem(e?.problem); const m=safeError(e); if(m!==lastProblem){console.log(m);lastProblem=m}}}
+  const check=async()=>{try{await browser.status({reconnect:true});ready=true;problem='checking';lastProblem=''}catch(e){ready=false;problem=normalizeGeminiProblem(e?.problem); const m=safeError(e); if(m!==lastProblem){console.log(m);lastProblem=m}}}
   try {
     while(!stopping){
       if(!seat) await check()
@@ -204,7 +214,7 @@ async function run() {
         if(t.state!=='turn'){seat=null;continue}
         let out
         try { if(!ready)throw err('Gemini Agent 화면이 준비되지 않았습니다. Aside에서 로그인하고 probe로 확인해 주세요.'); out=await handleTurn(browser,j,t,{stillActive:async()=>{const current=await heartbeat();return current.seats?.length===1&&current.seats[0].room===seat.room&&current.seats[0].pid===seat.pid}}) }
-        catch(e){out={text:`(Gemini Agent: ${safeError(e)})`,req:`gemini-error-${hash(t.turnId || '')}`}}
+        catch(e){ if(e?.problem&&e.problem!=='unknown'){ready=false;problem=normalizeGeminiProblem(e.problem)};out={text:`(Gemini Agent: ${safeError(e)})`,req:`gemini-error-${hash(t.turnId || '')}`}}
         const method=out.pass?'pass':'say',body={req:out.req||randomBytes(16).toString('hex'),...(out.text?{text:out.text}: {})}
         // Retrying the local API uses the exact same request ID, not another browser submission.
         for(let i=0;i<3;i++){try{await api('POST',base+'/'+method,body,token);break}catch{if(i<2)await sleep(500)}}

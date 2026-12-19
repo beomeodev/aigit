@@ -1,9 +1,16 @@
 // Fixed diagnostic vocabulary only; no logs, account identifiers, user content or credentials.
+export const ASIDE_PROBLEMS=Object.freeze({
+  aside_window:'Aside 프로필에 일반 브라우저 창이 없습니다. 백그라운드 창 상태를 확인해 주세요',
+  aside_profile:'Aside 로컬 프로필이 데몬에 연결되지 않았습니다',
+  aside_config:'Aside 계정·프로필 설정을 확인해 주세요',
+  aside_timeout:'Aside REPL 응답 시간 초과. 자동 재전송하지 않습니다'
+})
 export const GEMINI_PROBLEMS = Object.freeze({
+  ...ASIDE_PROBLEMS,
   checking:'화면 접속 확인 중',
   no_tab:'Aside에서 로그인된 Gemini Agent 탭을 열어 주세요',
   multiple_tabs:'Gemini Agent 탭을 하나만 남겨 주세요',
-  tab_changed:'기존 탭이 바뀌었습니다. 탭 확인 후 브리지를 다시 시작해 주세요',
+  tab_changed:'기존 탭이 바뀌었습니다. 동일 프로필에 탭을 한 개 남기면 유휴 상태에서 재연결합니다',
   wrong_page:'Agent 전용 로그인 화면을 확인해 주세요',
   composer:'입력창 식별 실패. probe로 확인해 주세요',
   response:'응답 영역 식별 실패. probe로 확인해 주세요',
@@ -14,10 +21,11 @@ export const GEMINI_PROBLEMS = Object.freeze({
 })
 export const normalizeGeminiProblem = value => typeof value==='string'&&Object.hasOwn(GEMINI_PROBLEMS,value)?value:'unknown'
 export const MUSE_PROBLEMS = Object.freeze({
+  ...ASIDE_PROBLEMS,
   checking:'화면 접속 확인 중',
   no_tab:'Aside에서 로그인된 muse.ai 탭을 한 개 열어 주세요',
   multiple_tabs:'Aside의 muse.ai 탭을 하나만 남겨 주세요',
-  tab_changed:'기존 뮤즈 탭이 바뀌었습니다. 탭 확인 후 브리지를 다시 시작해 주세요',
+  tab_changed:'기존 뮤즈 탭이 바뀌었습니다. 동일 프로필에 탭을 한 개 남기면 유휴 상태에서 재연결합니다',
   wrong_page:'뮤즈 로그인 또는 대화 화면을 확인해 주세요',
   composer:'뮤즈 입력창을 하나로 식별하지 못했습니다. status로 확인해 주세요',
   draft:'뮤즈에 작성 중인 글이 있습니다. 직접 확인해 주세요',

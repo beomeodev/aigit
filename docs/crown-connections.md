@@ -31,14 +31,20 @@ Wait briefly for heartbeats before sending `/connections` and `/agents` in Teleg
 - `/usage` shows CROWN's stored quota observations and freshness, not a live
   request to each provider. Unknown and stale values are deliberately not estimated.
   Refresh Codex locally with `node aigit.mjs crown usage refresh codex`.
-- Gemini Agent: keep exactly one normal logged-in Agent tab in Aside. Reopening
-  the tab may require restarting the bridge (no automatic selection of a different
-  account/tab). If needed, run `node gemini-agent-bridge.mjs probe` locally.
+- Gemini Agent: keep exactly one normal logged-in Agent tab in Aside.
+  Both browser bridges explicitly use the installed CLI's `--host local --account u0 --file -` flags.
+  The account may be configured as `asideBrowser.account` in the local AIGIT config
+  (e.g. an explicitly verified `u0:PROFILE_ID`); no account-switch command is run.
+  When idle, a bridge whose pinned tab has disappeared may reattach to exactly
+  one matching, validated, idle tab in the same selected profile. In-flight
+  turns never change tabs or resend. If there is no normal browser window,
+  the daemon reports its profile offline, or tabs are ambiguous, the bridge
+  reports the specific readiness reason instead of opening another window.
+  If needed, run `node gemini-agent-bridge.mjs probe` locally.
   Only one active AIGIT room at a time; reuse the existing room using `/use`.
 - Muse: keep one logged-in, normal muse.ai tab open in Aside with no draft.
   Run `node muse-bridge.mjs status`; the service uses the same one-shot EOF
-  REPL protocol as the Gemini bridge. After tabs have been restored or replaced,
-  restart the Muse bridge (while idle).
+  REPL protocol as the Gemini bridge. If a pinned tab changes, idle health checks can reattach to a single verified replacement in the same profile; no pending turn is replayed.
   The old heartbeat only established that its process was alive; readiness
   now requires an actual usable composer. Use a new Muse-only test room after
   refreshing /agents and send `@뮤즈 다른 앱을 조회하지 말고 MUSE_OK만 답해 줘.`.
@@ -108,3 +114,5 @@ Its original Slack DM bridge is an alternative, not a prerequisite for web/MCP.
 
 No public connection has been enabled by this code update. Real sign-in, consent,
 public HTTPS choice, and a harmless device/account round trip remain owner-side steps.
+
+Aside raw diagnostics are not relayed to Telegram. A parked window / disconnected profile is an Aside-side prerequisite; explicit target flags and safe reattachment cannot repair that browser state automatically. The installed CLI has been confirmed by the owner to support these flags; actual long-running two-bridge operation and possible interference remain to be tested.

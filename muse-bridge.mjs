@@ -49,7 +49,14 @@ export class MuseBrowser{
     const code=`if(${JSON.stringify(expected)}&&mp.url().replace(/\\/$/,'')!==${JSON.stringify(expected)})return null; return await mp.evaluate(m=> (${musePageState})(m),${JSON.stringify(marker)})`
     const s=await this.repl.run(code);if(!s)throw museError('thread');return s
   }
-  async status(){const s=await this.snapshot();if(s.composer!==1)throw museError('composer');if(s.draft)throw museError('draft');if(s.busy)throw museError('busy');return s}
+  async status({reconnect=false}={}){
+    const check=async()=>{const s=await this.snapshot();if(s.composer!==1)throw museError('composer');if(s.draft)throw museError('draft');if(s.busy)throw museError('busy');return s}
+    try{return await check()}catch(e){
+      if(!reconnect||e?.problem!=='tab_changed'||!this.repl.targetId)throw e
+      const previous=this.repl.targetId;this.repl.targetId=null
+      try{return await check()}catch(second){this.repl.targetId=previous;throw second}
+    }
+  }
   async goto(url){
     if(museThreadUrl(url)!==url)throw museError('thread')
     const actual=await this.repl.run(`if(mp.url().replace(/\\/$/,'')!==${JSON.stringify(url)}){await mp.goto(${JSON.stringify(url)});await sleep(7000)} return mp.url()`)
@@ -114,10 +121,10 @@ async function run(){
   try{const old=Number(fs.readFileSync(LOCK,'utf8'));if(old&&old!==process.pid){process.kill(old,0);throw Error('이미 실행 중입니다.')}}catch(e){if(e.message.startsWith('이미')||e.code==='EPERM')throw e}
   fs.writeFileSync(LOCK,String(process.pid),{mode:0o600})
   const browser=new MuseBrowser(),attempted=new Set(),seats=new Set()
-  let ready=false,problem='checking',busy=false,checking=false,chain=Promise.resolve()
+  let ready=false,problem='checking',busy=false,checking=null,chain=Promise.resolve()
   const clean=()=>{browser.close();try{if(fs.readFileSync(LOCK,'utf8')===String(process.pid))fs.unlinkSync(LOCK)}catch{}}
   process.on('exit',clean);for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{clean();process.exit(0)})
-  const check=async()=>{if(busy||checking)return;checking=true;try{await browser.status();ready=true;problem='checking'}catch(e){const next=normalizeMuseProblem(e?.problem);if(ready||next!==problem)log('뮤즈 화면 확인 실패',next);ready=false;problem=next}finally{checking=false}}
+  const check=()=>{if(busy||checking)return;checking=(async()=>{try{await browser.status({reconnect:true});ready=true;problem='checking'}catch(e){const next=normalizeMuseProblem(e?.problem);if(ready||next!==problem)log('뮤즈 화면 확인 실패',next);ready=false;problem=next}finally{checking=null}})()}
   const heartbeat=()=>api('POST','/api/muse',{body:{ready,problem}})
   const timer=setInterval(check,12000);timer.unref();void check()
   function queue(fn){const job=chain.then(fn,fn);chain=job.catch(()=>{});return job}
@@ -131,8 +138,8 @@ async function run(){
         if(t.state!=='turn')continue
         const out=await queue(async()=>{
           busy=true
-          try{return await handleMuseTurn(browser,t,s.room,{attempted,stillActive:async()=>{const h=await heartbeat();return h.seats?.some(x=>x.room===s.room&&x.pid===s.pid)}})}
-          catch(e){const code=normalizeMuseProblem(e?.problem);log('뮤즈 요청 처리 실패',code);if(['aside','no_tab','multiple_tabs','tab_changed','wrong_page','composer'].includes(code)){ready=false;problem=code}return {text:'(뮤즈: '+museError(code).message+')',req:'muse-'+hash(t.turnId||'')}}
+          try{if(checking)await checking;return await handleMuseTurn(browser,t,s.room,{attempted,stillActive:async()=>{const h=await heartbeat();return h.seats?.some(x=>x.room===s.room&&x.pid===s.pid)}})}
+          catch(e){const code=normalizeMuseProblem(e?.problem);log('뮤즈 요청 처리 실패',code);if(code.startsWith('aside')||['no_tab','multiple_tabs','tab_changed','wrong_page','composer','draft','busy'].includes(code)){ready=false;problem=code}return {text:'(뮤즈: '+museError(code).message+')',req:'muse-'+hash(t.turnId||'')}}
           finally{busy=false}
         })
         try{await api('POST',base+'/say',{token,body:out})}catch{log('뮤즈 결과 등록 실패; 자동 모델 재호출 없음');await sleep(1000)}

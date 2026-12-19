@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { normalizeConfig, readAgentConfig, validateAgentUrl, writeAgentConfig } from '../gemini-agent-config.mjs'
+import { asideReplArgs, classifyAside } from '../aside-target.mjs'
 import { AgentBrowser, AsideRepl, checkedState, handleTurn, journal, makePrompt, pageState, waitReply } from '../gemini-agent-bridge.mjs'
 
 const cfg = normalizeConfig({}), nap = ms => new Promise(r=>setTimeout(r,ms))
@@ -76,7 +77,23 @@ test('one-shot tab attachment requires a unique exact Agent tab and pins the sam
   tabs.push({targetId:'b',url:cfg.url});await first.snapshot();assert.deepEqual(attached,['a','a'])
   await assert.rejects(new AgentBrowser(cfg,fake).snapshot(),/여러 개/)
   tabs=tabs.filter(t=>t.targetId!=='a');await assert.rejects(first.snapshot(),/탭이 바뀌었습니다/);assert.deepEqual(attached,['a','a'])
+  await first.status({reconnect:true});assert.equal(first.targetId,'b');assert.deepEqual(attached,['a','a','b'])
   tabs=tabs.filter(t=>t.targetId==='ordinary');await assert.rejects(new AgentBrowser(cfg,fake).snapshot(),/탭을 직접 열어/)
+})
+test('Aside explicit local account and fixed diagnostics; no raw error information escapes',async()=>{
+  assert.deepEqual(asideReplArgs({}),['repl','--host','local','--account','u0','--file','-'])
+  assert.deepEqual(asideReplArgs({account:'u1:Profile_2'}),['repl','--host','local','--account','u1:Profile_2','--file','-'])
+  assert.throws(()=>asideReplArgs({account:'--incognito'}))
+  assert.equal(classifyAside('no normal browser window for account private@gmail.com'),'aside_window')
+  const home=tmp(),bin=path.join(home,'aside')
+  try{
+    const source='#!/usr/bin/env node\nlet s=""; process.stdin.on("data",x=>s+=x);process.stdin.on("end",async()=>{if(!process.argv.includes("--host")||!process.argv.includes("local")||!process.argv.includes("--account")||!process.argv.includes("--file"))process.exit(2); await new (Object.getPrototypeOf(async function(){}).constructor)(s)()});'
+    fs.writeFileSync(bin,source,{mode:0o700})
+    const r=new AsideRepl(bin)
+    await assert.rejects(r.run('throw Error("no normal browser window for account private@gmail.com")'),e=>e.problem==='aside_window'&&!e.message.includes('private@gmail.com'))
+    fs.writeFileSync(bin,'#!/usr/bin/env node\nprocess.stdin.resume();process.stdin.on("end",()=>{console.error("profile is not connected to the daemon private@gmail.com");process.exit(1)})',{mode:0o700})
+    await assert.rejects(r.run('return 1'),e=>e.problem==='aside_profile'&&!e.message.includes('private@gmail.com'))
+  }finally{fs.rmSync(home,{recursive:true,force:true})}
 })
 test('server: owner-only distinct Agent, single-room isolation, turn and mocked reply round trip', {timeout:30000},async()=>{
   const home=tmp(),port=48964,server=spawn(process.execPath,[path.resolve(import.meta.dirname,'../server.mjs')],{env:{...process.env,AGENTTALK_HOME:home,AGENTTALK_PORT:String(port),AGENTTALK_NO_OFFICE:'1',AGENTTALK_NO_AUTOUPDATE:'1',AGENTTALK_LOCAL_PEERS:'python'},stdio:'ignore'})
