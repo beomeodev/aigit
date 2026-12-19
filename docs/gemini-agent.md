@@ -2,7 +2,7 @@
 
 This branch connects the **consumer Gemini personal Agent** at `https://gemini.google.com/agent`, not the regular Gemini chat, Gemini API, or Gemini CLI. The Gemini CLI connector remains independent.
 
-**Status:** A real signed-in Agent page and local Aside CLI have been probed successfully, including the response container around a manually sent harmless marker. Automated tests still use simulated browser responses; the live send control and end-to-end turn round trip remain to be verified. Google can change its UI.
+**Status:** A real signed-in Agent page and local Aside CLI have been probed successfully, including the response container around a manually sent harmless marker. Automated tests still use simulated browser responses; the live Send control has also been identified, but the end-to-end turn round trip remains to be verified. Google can change its UI.
 
 ## 1. Read-only probe (no installation of AIGIT)
 
@@ -29,6 +29,16 @@ If your probe times out, try `aside repl "console.log('AIGIT_REPL_OK')"` and `pr
 You can verify the repository offline with `npm test`.
 
 ## 2. Isolated round-trip test (after confirming selectors)
+
+The simplest option is the one-command smoke test. Clear your temporary draft first, keep exactly one signed-in Agent tab open in Aside, and run:
+
+```sh
+node scripts/gemini-agent-smoke.mjs --send
+```
+
+This explicitly sends **one harmless test message** asking for `AIGIT_SMOKE_OK` without looking at connected apps or doing external actions. It starts a temporary local server and bridge on a separate port, creates a temporary room, checks the reply, and then stops and removes only the temporary test data. It does not install services or alter your existing AIGIT settings. The message remains in the Gemini conversation. Success is reported as `ROUND_TRIP_OK`. The script refuses to start without `--send` or with a nonempty Gemini draft.
+
+Alternatively, run the manual test below.
 
 Use two terminals, both in the fork directory. These commands use a separate test data directory and port; they do not replace a previously installed AIGIT or register startup services.
 
