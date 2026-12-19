@@ -131,3 +131,5 @@ Dedicated controller MCP: [setup and tool reference](docs/crown-mcp.md).
 Bounded multi-agent collaboration: [workflow setup and rules](docs/crown-collaboration.md).
 
 CROWN connection diagnostics / 연결 진단: [docs/crown-connections.md](docs/crown-connections.md).
+
+- Pickle Slack report inbox: [official Slack connector and report intake](docs/pickle-slack.md) (personal fork; live installation pending).
