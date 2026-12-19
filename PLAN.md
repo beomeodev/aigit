@@ -62,6 +62,7 @@ Pending grouped device/account checks:
 - [ ] Verify CROWN registry shows actual dispatch routes versus connected MCP-only clients. Check Antigravity's available incoming work transport; do not assume MCP installation enables remote wake-up.
 - [ ] Run a CROWN draft → plan (no send) → explicit dispatch → tagged response → result review; confirm saved state after restart. Try a known-exhausted and unknown-quota case without sending a real extra job.
 - [ ] Select a trusted total controller and register the dedicated CROWN stdio MCP only in its isolated client/profile. Verify plan-mode calls, scoped visibility, permission change/revocation, official Codex refresh, and one harmless delegated dispatch after enabling dispatch mode. Do not register in shared worker CLI profiles.
+- [ ] Collaboration: two real connected agents with fresh quota, harmless parallel/serial workflow, explicit result sharing, independent review, visible status and final owner review. Pause/restart/revoke to verify no new dispatch until reauthorized. Test unknown quota and blocked workflow without executing extra jobs.
 - [ ] Pair dedicated CROWN Telegram bot using the local one-time private pairing flow; confirm private owner only, /agents, /rooms, room selection, one harmless round trip and no replay/duplicates. Do not paste token or pairing code into chat.
 - [ ] Verify guest-only Tailscale HTTPS/Funnel separation from the private chess service and owner AIGIT port before enabling any web guests. Do not expose the owner port.
 - [ ] Bird: dedicated web guest login, invited-room isolation, one BIRD-01/BIRD_OK response from the actual Bird app. No automated periodic checking unless native support is confirmed.
@@ -78,8 +79,18 @@ Pending grouped device/account checks:
 - [x] Stable request ID deduplication, owner-only result review and no unknown quota override, unrelated room reuse prohibited.
 - [x] Isolated real AIGIT server and stdio client tests, scope and revocation checks, fake provider round trip.
 - Live acceptance: see consolidated checklist above.
-- [ ] Next: Collaboration Engine — multi-task workflow dependencies, bounded parallel/serial assignment, result hand-off, manual failure handling.
+- [x] Collaboration Engine implemented (details below).
 - [ ] Later: Shared Memory, owner-approved external action policies, Telegram natural-language controller transport.
+
+# CROWN Collaboration Engine (personal fork)
+
+- [x] Validated bounded workflow DAG, parallel roots, sequential dependencies and distinct-provider review.
+- [x] Explicit start and result-sharing permission, task and workflow scope, quoted verified handoff with length/hash checks.
+- [x] Durable scheduler/dispatch intent, quota and concurrency bounds, pause on blocked/uncertain/revoked/restart, no implicit retry.
+- [x] Owner workflow CLI and five controller MCP workflow tools. Owner-only final review; no external action approvals.
+- [x] Isolated actual AIGIT server with simulated Gemini/Codex results, dependency, concurrency, scope, recovery and quota tests.
+- Live acceptance: see consolidated checklist above.
+- [ ] Next: Shared Memory and bounded artifact handoff, then approval policy and integrated controller transport.
 
 # Deferred — notification inbox P1 (after all agent connections; not started)
 

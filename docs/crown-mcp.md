@@ -50,7 +50,7 @@ The controller client type has not been chosen yet. If a CLI is also used for AI
 
 The task registration requires a caller-supplied stable `request_id`; retrying the same ID, category, and text returns the existing task. A reused ID with different content is rejected. No generic shell, filesystem, room-reading, configuration, quota modification, card approval, result approval, or cancellation tool is exposed. The MCP client uses the legacy newline JSON-RPC lifecycle supported by 2024-11-05 through 2025-11-25 clients. The actual selected client's compatibility must be checked on the Mac.
 
-Example conceptual flow: interpret user request → `crown_create` → inspect recommendations / quota → `crown_assign` (if authorized) → later `crown_status`. The orchestrator is intentionally single-task for now; dependencies and automatic multi-agent workflows are the next module. The owner can see and verify the results with `crown tasks`, `crown show`, and `crown review`.
+Example conceptual flow: interpret user request → `crown_create` → inspect recommendations / quota → `crown_assign` (if authorized) → later `crown_status`. Multi-agent workflows are now available through the five additional tools described in [Collaboration Engine](crown-collaboration.md). The owner can see and verify the results with `crown tasks`, `crown show`, and `crown review`.
 
 ## Scope and safeguards
 

@@ -1,5 +1,10 @@
 // Owner terminal interface for CROWN. No automatic execution via ordinary text.
 const HELP=`CROWN Core (소유자 전용)
+  crown workflow new <JSON파일> <요청ID>
+  crown workflow list | show <워크플로우ID>
+  crown workflow start <워크플로우ID> [--share-results]
+  crown workflow pause | cancel <워크플로우ID>
+  crown workflow review <워크플로우ID> <accept|reject>
   crown controller status | enable [plan|dispatch] | disable
   crown agents                 에이전트·가용성·대상 ID
   crown usage                  잔여 한도 및 관측 시각
@@ -15,7 +20,7 @@ const HELP=`CROWN Core (소유자 전용)
   crown cancel <작업ID>        추적 종료 (외부 실행 중단은 아님)
 new/plan은 전송하지 않습니다. dispatch만 실제 지시를 전달합니다.`
 const time=n=>n==null?'미확인':new Date(n).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})
-const status={ready:'전송 가능',manual:'웹 수동 확인 필요',busy:'작업 중/예약',unverified:'가용성 미확인',unknown:'미확인',stale:'관측 만료',known:'확인됨',exhausted:'한도 소진',draft:'미전송',dispatching:'전송 확인 중','awaiting-reply':'응답 대기','awaiting-review':'검수 대기',blocked:'차단',uncertain:'수동 확인 필요',completed:'검수 완료',rejected:'반려',cancelled:'추적 종료',failed:'실패'}
+const status={ready:'전송 가능',manual:'웹 수동 확인 필요',busy:'작업 중/예약',unverified:'가용성 미확인',unknown:'미확인',stale:'관측 만료',known:'확인됨',exhausted:'한도 소진',draft:'미전송',dispatching:'전송 확인 중','awaiting-reply':'응답 대기','awaiting-review':'검수 대기','workflow-result':'중간 결과 수신',blocked:'차단',uncertain:'수동 확인 필요',completed:'검수 완료',rejected:'반려',cancelled:'추적 종료',failed:'실패'}
 const label=s=>status[s]||s
 const usage=q=>q.remaining===null?label(q.state):`${q.remaining}% 잔여 (${label(q.state)})`
 function plans(r) {
@@ -28,6 +33,18 @@ function printQuota(q){console.log(usage(q));for(const w of q.windows)console.lo
 export async function runCrown(args,owner) {
   const [cmd,...a]=args, post=(action,b={})=>owner('POST','/api/crown',{action,...b}), snapshot=()=>owner('GET','/api/crown')
   if(!cmd||['help','--help','-h'].includes(cmd))return console.log(HELP)
+  if(cmd==='workflow'){
+    const [sub,...p]=a
+    let result
+    if(sub==='new'&&p.length===2){const fs=await import('node:fs');result=await post('workflow-create',{definition:JSON.parse(fs.readFileSync(p[0],'utf8')),request_id:p[1]})}
+    else if(sub==='list'&&!p.length)result=await post('workflow-list')
+    else if(sub==='show'&&p.length===1)result=await post('workflow-status',{id:p[0]})
+    else if(sub==='start'&&(p.length===1||p.length===2&&p[1]==='--share-results'))result=await post('workflow-start',{id:p[0],share_results:p[1]==='--share-results'})
+    else if(['pause','cancel'].includes(sub)&&p.length===1)result=await post('workflow-'+sub,{id:p[0]})
+    else if(sub==='review'&&p.length===2)result=await post('workflow-review',{id:p[0],verdict:p[1]})
+    else throw Error(HELP)
+    return console.log(JSON.stringify(result,null,2))
+  }
   if(cmd==='controller'){const {controllerCommand}=await import('./crown-controller-auth.mjs');const c=controllerCommand(a);return console.log(JSON.stringify(c,null,2))}
   if(cmd==='agents'&&!a.length){const s=await snapshot();for(const x of s.agents){console.log(`${x.name} · ${x.pool} · ${usage(x.quota)}`);if(!x.targets.length)console.log('  초대할 수 있는 전송 경로 없음');for(const t of x.targets)console.log(`  ${t.id} · ${t.name} · ${label(t.status)}${t.rooms.length?' · 유휴 방 '+t.rooms.join(','):''}`)}return}
   if(cmd==='usage'&&a.length===0){for(const x of (await snapshot()).agents){console.log(`${x.name} · ${x.pool}`);printQuota(x.quota)}return}

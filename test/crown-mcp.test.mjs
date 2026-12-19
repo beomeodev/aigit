@@ -27,7 +27,7 @@ test('controller opt-in, mode changes rotate the key, disable revokes and re-ena
   fs.chmodSync(file,0o644);assert.equal(readController(file),null);assert.throws(()=>controllerCommand(['enable'],file),/손상/)
 })
 test('shared argument schema: no arbitrary owner calls, extra fields, quota bypass or request forgery',()=>{
-  assert.equal(TOOLS.length,8);assert.deepEqual(validateController('create',draftArgs),draftArgs)
+  assert.equal(TOOLS.length,13);assert.deepEqual(validateController('create',draftArgs),draftArgs)
   for(const action of ['quota','review','cancel','setup','answer','rooms','delete'])assert.throws(()=>validateController(action,{}))
   assert.throws(()=>validateController('dispatch',{id:'CROWN-0123456789ab',target:'auto',allowUnknown:true}))
   assert.throws(()=>validateController('create',{...draftArgs,controllerId:'fake'}))
@@ -41,7 +41,7 @@ test('MCP legacy handshake, tool call allowlist, no arbitrary endpoint access; u
   const r=(method,id,params)=>h({jsonrpc:'2.0',method,id,params})
   await r('tools/list',0);assert.equal(out.at(-1).error.code,-32002)
   await r('initialize',1,{protocolVersion:'2025-06-18'});assert.equal(out.at(-1).result.protocolVersion,'2025-06-18')
-  await h({jsonrpc:'2.0',method:'notifications/initialized'});await r('tools/list',2);assert.equal(out.at(-1).result.tools.length,8)
+  await h({jsonrpc:'2.0',method:'notifications/initialized'});await r('tools/list',2);assert.equal(out.at(-1).result.tools.length,13)
   await r('tools/call',3,{name:'crown_create',arguments:draftArgs});assert.deepEqual(calls,[{action:'create',args:draftArgs}])
   await r('tools/call',4,{name:'aigit_say',arguments:{}});assert.equal(out.at(-1).result.isError,true);assert.equal(calls.length,1)
   await assert.rejects(controllerApi({config:null,fetcher:()=>assert.fail('network')})('agents',{}),/비활성화/)
@@ -111,7 +111,7 @@ rl.on('line',l=>{const m=JSON.parse(l);if(m.method==='initialize')console.log(JS
     const call=async(name,args={})=>{const m=await command('tools/call',{name,arguments:args});assert.ok(m.result);const content=m.result.content[0].text;return m.result.isError?{error:content}:JSON.parse(content)}
     return{p,init,call,command}
   }
-  const c=client();await c.init();const list=await c.command('tools/list',{});assert.equal(list.result.tools.length,8)
+  const c=client();await c.init();const list=await c.command('tools/list',{});assert.equal(list.result.tools.length,13)
   const tasks=await c.call('crown_tasks');assert.equal(tasks.total,0);assert.ok(!JSON.stringify(tasks).includes('PRIVATE_OWNER_TASK'))
   const quota=await c.call('crown_refresh_usage',{provider:'codex'});assert.equal(quota.quota.remaining,75);assert.doesNotMatch(JSON.stringify(quota),/PRIVATE_ACCOUNT_ID/)
   assert.match((await c.call('crown_refresh_usage',{provider:'codex'})).error,/5분/)

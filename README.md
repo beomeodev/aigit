@@ -127,3 +127,5 @@ MIT — see [LICENSE](LICENSE).
 Local owner-only agent registry, usage ledger, task routing and result review. See [CROWN Core](docs/crown-core.md).
 
 Dedicated controller MCP: [setup and tool reference](docs/crown-mcp.md).
+
+Bounded multi-agent collaboration: [workflow setup and rules](docs/crown-collaboration.md).

@@ -17,7 +17,8 @@ import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from './pickle-p
 import { GEMINI_AGENT, GEMINI_AGENT_NAME } from './gemini-agent-config.mjs'
 import { crownCore } from './crown-core.mjs'
 import { readCodexQuota } from './crown-quota.mjs'
-import { authenticateController } from './crown-controller-auth.mjs'
+import { authenticateController, readController } from './crown-controller-auth.mjs'
+import { collaborationEngine, controllerGrant, grantMatches } from './crown-collaboration.mjs'
 import { validateController } from './crown-controller-tools.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
@@ -296,6 +297,7 @@ const crown = crownCore({file:path.join(HOME,'crown.json'),rooms,dispatch:{
     }
     const r=R.newChat({who:[picked]});r.title=task.id;r.plugins=false;r.ready=true
     if(task.controllerId)r.crownControllerId=task.controllerId
+    if(task.workflowId)r.crownWorkflowId=task.workflowId
     return {room:r,person:r.people[0],fresh:true}
   },
   post({room:r,fresh},task,text) {
@@ -305,6 +307,18 @@ const crown = crownCore({file:path.join(HOME,'crown.json'),rooms,dispatch:{
     save(r);bump(r);pushOrca(r)
   }
 }})
+const collaboration=collaborationEngine({file:path.join(HOME,'crown-workflows.json'),core:crown,rooms,authorized:grant=>grantMatches(grant,readController())})
+try{collaboration.recover()}catch{console.error('CROWN 워크플로우 상태 확인 필요; 자동 실행 중단')}
+let workflowBusy=false,workflowFault=false
+setInterval(async()=>{
+  if(workflowBusy)return
+  workflowBusy=true
+  try{
+    if(collaboration.hasRunning())collaboration.tick(await peerList())
+    workflowFault=false
+  }catch{if(!workflowFault){console.error('CROWN 워크플로우 점검 실패; 상태를 확인하세요.');workflowFault=true}}
+  finally{workflowBusy=false}
+},Math.max(100,Math.min(30000,Number(process.env.AGENTTALK_WORKFLOW_TICK_MS)||5000))).unref()
 let crownQuotaBusy=false, crownControllerQuotaAt=0
 http.createServer(async (q, s) => {
   const send = (j, c = 200) => { if (s.writableEnded) return; s.writeHead(c, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); s.end(JSON.stringify(j)) }
@@ -330,10 +344,10 @@ http.createServer(async (q, s) => {
       const first=auth()
       if(seg.length!==2||q.method!=='POST'||!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['action','args'].includes(k)))throw bad('잘못된 CROWN 총괄 요청')
       const action=body.action,args=validateController(action,body.args)
-      if(action==='dispatch'&&first.mode!=='dispatch')throw bad('총괄 전송 권한이 꺼져 있습니다. 소유자가 직접 승인·전송하세요.',403)
+      if(['dispatch','workflow-start'].includes(action)&&first.mode!=='dispatch')throw bad('총괄 전송 권한이 꺼져 있습니다. 소유자가 직접 승인·전송하세요.',403)
       const peers=['agents','create','plan','dispatch'].includes(action)?await peerList():[]
       const c=auth() // reject revoked/rotated keys even after asynchronous peer discovery
-      if(action==='dispatch'&&c.mode!=='dispatch')throw bad('총괄 전송 권한이 꺼져 있습니다.',403)
+      if(['dispatch','workflow-start'].includes(action)&&c.mode!=='dispatch')throw bad('총괄 전송 권한이 꺼져 있습니다.',403)
       switch(action) {
         case 'agents': return send({agents:crown.snapshot(peers,c.id).agents,mode:c.mode})
         case 'usage': return send({usage:crown.snapshot([],c.id).agents.map(({id,name,pool,quota})=>({id,name,pool,quota}))})
@@ -348,6 +362,11 @@ http.createServer(async (q, s) => {
         case 'create': return send(crown.create(args,peers,c.id))
         case 'plan': return send(crown.plan(args.id,peers,c.id))
         case 'dispatch': return send(crown.send(args,peers,c.id))
+        case 'workflow-create': return send(collaboration.create(args,c.id))
+        case 'workflow-list': return send({workflows:collaboration.list(c.id)})
+        case 'workflow-status': return send(collaboration.show(args.id,c.id))
+        case 'workflow-start': return send(collaboration.start(args,controllerGrant(c),c.id))
+        case 'workflow-pause': return send(collaboration.pause(args.id,c.id))
         default: throw bad('허용되지 않은 CROWN 총괄 동작',403)
       }
     }
@@ -357,6 +376,13 @@ http.createServer(async (q, s) => {
       if(q.method==='GET') return send(u.searchParams.has('id')?crown.show(u.searchParams.get('id')):crown.snapshot(await peerList()))
       if(q.method!=='POST'||!body||typeof body!=='object'||Array.isArray(body)) throw bad('잘못된 CROWN 요청')
       switch(body.action) {
+        case 'workflow-create': return send(collaboration.create(body))
+        case 'workflow-list': return send({workflows:collaboration.list()})
+        case 'workflow-status': return send(collaboration.show(body.id))
+        case 'workflow-start': return send(collaboration.start(body,{kind:'owner'}))
+        case 'workflow-pause': return send(collaboration.pause(body.id))
+        case 'workflow-cancel': return send(collaboration.cancel(body.id))
+        case 'workflow-review': return send(collaboration.review(body.id,body.verdict))
         case 'create': return send(crown.create(body,await peerList()))
         case 'plan': return send(crown.plan(body.id,await peerList()))
         case 'dispatch': return send(crown.send(body,await peerList()))
