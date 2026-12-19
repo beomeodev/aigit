@@ -21,6 +21,8 @@ import { readCodexQuota } from './crown-quota.mjs'
 import { authenticateController, readController } from './crown-controller-auth.mjs'
 import { collaborationEngine, controllerGrant, grantMatches } from './crown-collaboration.mjs'
 import { validateController } from './crown-controller-tools.mjs'
+import { pickleSlackInbox } from './pickle-slack-inbox.mjs'
+import { NAME as PICKLE_SLACK_NAME } from './pickle-slack-common.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -36,7 +38,7 @@ const plugView = (r) => { const v = view(r); v.messages = v.messages.map((m) => 
 const sh = (n) => String(n || '').split(' - ')[0].trim()
 const RESERVED = /^(주최자|방\s*주인|안내|owner|host|system|시스템|나$)/i, ownerLike = (n) => RESERVED.test(n) || (!!settings().owner && String(n).trim().startsWith(settings().owner.replace(/님$/, '')))
 const nrm = (n) => String(n || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF\u2060\u00AD\s]+/g, ' ').trim().toLowerCase()   // 보이지 않는 글자·전각 차이를 지워 이름을 맞춘다(검수 낮음: U+200B 등으로 손님 이름 위장)
-const webNames = () => new Set([nrm(GEMINI_AGENT_NAME), ...Object.values(PRESETS).map((x) => nrm(x.name)), ...(() => { try { return WEBS.read().guests.map((g) => nrm(g.name)) } catch { return [] } })()])   // 웹 손님 이름(피클 (웹)·키링 (웹) 등). 플러그인 참가자가 이 이름을 못 쓰게 한다(검수 중간: 이름·아이콘 위장)
+const webNames = () => new Set([nrm(GEMINI_AGENT_NAME), nrm(PICKLE_SLACK_NAME), ...Object.values(PRESETS).map((x) => nrm(x.name)), ...(() => { try { return WEBS.read().guests.map((g) => nrm(g.name)) } catch { return [] } })()])   // 웹 손님 이름(피클 (웹)·키링 (웹) 등). 플러그인 참가자가 이 이름을 못 쓰게 한다(검수 중간: 이름·아이콘 위장)
 function toolName(raw, others, { plugin = false } = {}) {   // 플러그인 참가자 이름: 주인·안내 같은 이름, 방 안 다른 참가자(크루·피클·뮤즈·웹 손님)와 같은 이름은 받지 않는다
   const name = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 60); if (!name) throw bad('플러그인 참가자 이름이 없습니다')
   if (ownerLike(name) || ownerLike(sh(name))) throw bad('쓸 수 없는 이름입니다')
@@ -279,6 +281,7 @@ const tsHost = () => { if (Date.now() - TSH.at > 1000) { let h = null; try { h =
 const bad = (m, c = 400) => Object.assign(new Error(m), { c })
 // CROWN keeps its own state and uses only existing, owner-authorized AIGIT room delivery.
 // A guest or plugin may answer its room, but cannot change routing/quota/task state.
+const pickleSlack=pickleSlackInbox({rooms,R,save,bump})
 const crown = crownCore({file:path.join(HOME,'crown.json'),rooms,dispatch:{
   reserve(x, room, task) {
     if(room) {
@@ -371,6 +374,13 @@ http.createServer(async (q, s) => {
         default: throw bad('허용되지 않은 CROWN 총괄 동작',403)
       }
     }
+    if (seg[1] === 'pickle-slack') {
+      if(!isOwner||q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1')throw bad('권한 없음',403)
+      if(seg.length!==2)throw bad('없는 보고함 동작',404)
+      if(q.method==='GET')return send(pickleSlack.status())
+      if(q.method==='POST')return send(pickleSlack.handle(body))
+      throw bad('없는 보고함 동작',404)
+    }
     if (seg[1] === 'crown') {
       if(!isOwner) throw bad('권한 없음',403)
       if(seg.length!==2) throw bad('없는 CROWN 동작',404)
@@ -411,6 +421,7 @@ http.createServer(async (q, s) => {
         gemini:{state:!liveGemini?'offline':geminiAgentReady?'ready':'unready',problem:geminiAgentProblem,room:gr.length===1?gr[0].id:null},
         tool:{online:toolOnline,antigravity:toolOnline&&toolList.some(t=>t.tool==='antigravity'&&t.harness==='antigravity')},
         muse:{state:now-museSeen<35000?(museReady===true?'ready':museReady===false?'unready':'online'):profiles().muse?'configured':'offline',problem:museProblem},
+        pickleSlack:pickleSlack.status(),
         dots:{slack:now-dotsSeen<35000?'online':dotsCfg()?.channel?'configured':'unconfigured',web:!web.on?'disabled':WEBS.guests().some(g=>g.id==='dots')?'configured':'unconfigured'}
       })
     }
@@ -597,7 +608,7 @@ http.createServer(async (q, s) => {
     const act = seg[3]
     if (isOwner && q.method === 'POST' && (['tell','resume','reinvite'].includes(act) || (act === 'archive' && !body.on)) && r.people.some(p => p.machine === GEMINI_AGENT && (['invited','joined'].includes(p.state) || (act === 'reinvite' && p.id === body.pid)))) assertGeminiRoom(r.id)
     if (isPlugin && !p) { if (q.method === 'GET' && !act) return send(plugView(r)); if (!(q.method === 'POST' && act === 'add')) throw bad('권한 없음', 403) }   // 플러그인 열쇠: 읽기와 플러그인 참가자 더하기만
-    if (q.method === 'POST' && isOwner && act === 'plugins') { r.plugins = !!body.on; save(r); return send({ ok: true }) }   // 방 주인이 이 방을 플러그인에 열거나 닫음
+    if (q.method === 'POST' && isOwner && act === 'plugins') { if(r.pickleSlack&&body.on)throw bad('피클 보고 전용 방은 플러그인에 열 수 없습니다.',403); r.plugins = !!body.on; save(r); return send({ ok: true }) }   // 방 주인이 이 방을 플러그인에 열거나 닫음
     if (q.method === 'GET' && !act && isOwner) { if (u.searchParams.get('peek') !== '1' && r.readN !== r.messages.length) { r.readN = r.messages.length; save(r) } return send(view(r)) }   // 방 주인이 방을 열어 보고 있으면 다 읽음(목록 알림 숫자, 12-01)
     if (q.method === 'POST' && isOwner && act === 'rename') { const t = String(body.title || '').trim().slice(0, 200); if (!t) throw bad('이름을 적어 주세요'); r.title = t; save(r); return send({ ok: true }) }
     if (q.method === 'POST' && isOwner && act === 'resume') {
@@ -608,7 +619,8 @@ http.createServer(async (q, s) => {
       const m = r.messages.find((x) => x.n === body.n); const who = m && r.people.find((p) => p.id === m.by || p.name === m.from)
       if (!m || !who || !PROGRAMS.has(who.machine) || m.kind !== 'talk') throw bad('피클·뮤즈 글이 아닙니다', 400)
       m.text = String(body.text || m.text).slice(0, 20000); save(r); bump(r); return send({ ok: true }) }
-    if (q.method === 'POST' && (isOwner || isPlugin) && act === 'add') { // 이미 연 대화에 참가자 더하기(12-01). who = [{machine, key}], 새 대화 열기와 같은 확인
+    if (q.method === 'POST' && (isOwner || isPlugin) && act === 'add') {
+      if(r.pickleSlack)throw bad('피클 보고 전용 방에는 다른 참가자를 추가할 수 없습니다.',403) // 이미 연 대화에 참가자 더하기(12-01). who = [{machine, key}], 새 대화 열기와 같은 확인
       if (!R.isChat(r)) throw bad('대화방에서만 더할 수 있습니다')
       const want = Array.isArray(body.who) ? body.who : []
       if (want.length < 1 || want.length > 10) throw bad('에이전트를 1~10명 골라 주세요')
@@ -637,7 +649,7 @@ http.createServer(async (q, s) => {
       rooms.delete(r.id); try { fs.unlinkSync(path.join(HOME, 'rooms', r.id + '.json')) } catch {}; office?.nudge()
       return send({ ok: true })
     }
-    if (q.method === 'POST' && isOwner && ['tell', 'close', 'end', 'begin', 'reinvite'].includes(act)) { if (act === 'tell') { if (R.isChat(r)) {
+    if (q.method === 'POST' && isOwner && ['tell', 'close', 'end', 'begin', 'reinvite'].includes(act)) { if (act === 'tell') { if(r.pickleSlack)throw bad('피클 보고 전용 방입니다. 직접 요청은 pickle-slack-bridge.mjs request 명령을 사용하세요.',403); if (R.isChat(r)) {
         let text = body.text || '', ctx = null
         if (body.press && Number.isInteger(body.press.n) && Number.isInteger(body.press.i)) {   // 단추를 눌러 보냄: 그 글의 단추 말을 그대로, 피클 글이면 피클 앱과 같은 context를 붙임
           const m = r.messages.find((x) => x.n === body.press.n), ps = m ? promptsOf(m.text) : []
