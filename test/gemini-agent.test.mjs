@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { normalizeConfig, readAgentConfig, validateAgentUrl, writeAgentConfig } from '../gemini-agent-config.mjs'
-import { AgentBrowser, checkedState, handleTurn, journal, makePrompt, pageState, waitReply } from '../gemini-agent-bridge.mjs'
+import { AgentBrowser, AsideRepl, checkedState, handleTurn, journal, makePrompt, pageState, waitReply } from '../gemini-agent-bridge.mjs'
 
 const cfg = normalizeConfig({}), nap = ms => new Promise(r=>setTimeout(r,ms))
 const state = extra => ({url:cfg.url,composer:1,send:1,sendEnabled:true,draft:false,busy:false,markerOk:true,response:1,reply:null,ambiguous:false,...extra})
@@ -54,8 +54,27 @@ test('persistent turn reservation does not resend after restart or changed turn;
   }finally{fs.rmSync(home,{recursive:true,force:true})}
 })
 test('Aside adapter generates syntactically valid command and quotes malicious-looking prompt as data',async()=>{
-  const calls=[];const fake={run:async code=>{calls.push(code);new (Object.getPrototypeOf(async function(){}).constructor)(code.replace(/\n/g,' '));return calls.length===1?state():true},close(){}}
+  const calls=[];const fake={run:async code=>{calls.push(code);new (Object.getPrototypeOf(async function(){}).constructor)(code.replace(/\n/g,' '));return calls.length===1?{targetId:"agent-tab",state:state()}:true},close(){}}
   const browser=new AgentBrowser(cfg,fake);await browser.send('"; throw Error("injected"); //\nplain text');assert.equal(calls.length,2);assert.match(calls[1],/const p="\\";/);assert.match(calls[1],/await b.click\(\)/)
+})
+test('one-shot Aside CLI receives EOF, exits, parses only tagged JSON and reports timeout distinctly',async()=>{
+  const home=tmp(), bin=path.join(home,'aside')
+  try {
+    fs.writeFileSync(bin, '#!/usr/bin/env node\nlet s=""; process.stdin.on("data",x=>s+=x); process.stdin.on("end",()=>{ const id=s.match(/@@[a-f0-9]{16}:/)[0]; console.log("unrelated");console.log(id+JSON.stringify({ok:true}));console.log("[ok | 2ms]") });\n',{mode:0o700})
+    const repl=new AsideRepl(bin); assert.deepEqual(await repl.run('return {ok:true}',2000),{ok:true});assert.equal(repl.child,null)
+    fs.writeFileSync(bin,'#!/usr/bin/env node\nsetInterval(()=>{},1000)\n',{mode:0o700})
+    await assert.rejects(repl.run('return 1',100),/응답 시간이 초과/)
+  } finally {fs.rmSync(home,{recursive:true,force:true})}
+})
+test('one-shot tab attachment requires a unique exact Agent tab and pins the same existing ID',async()=>{
+  const A=Object.getPrototypeOf(async function(){}).constructor;const attached=[]
+  let tabs=[{targetId:'ordinary',url:'https://gemini.google.com/app'},{targetId:'a',url:cfg.url+'?pli=1'}]
+  const fake={run:async code=>new A('listBrowserTabs','attachBrowserTab',code)(async()=>tabs,async id=>{attached.push(id);return {url:()=>tabs.find(t=>t.targetId===id).url,evaluate:async()=>state()}}),close(){}}
+  const first=new AgentBrowser(cfg,fake);assert.equal((await first.snapshot()).composer,1);assert.equal(first.targetId,'a')
+  tabs.push({targetId:'b',url:cfg.url});await first.snapshot();assert.deepEqual(attached,['a','a'])
+  await assert.rejects(new AgentBrowser(cfg,fake).snapshot(),/여러 개/)
+  tabs=tabs.filter(t=>t.targetId!=='a');await assert.rejects(first.snapshot(),/탭이 바뀌었습니다/);assert.deepEqual(attached,['a','a'])
+  tabs=tabs.filter(t=>t.targetId==='ordinary');await assert.rejects(new AgentBrowser(cfg,fake).snapshot(),/탭을 직접 열어/)
 })
 test('server: owner-only distinct Agent, single-room isolation, turn and mocked reply round trip', {timeout:30000},async()=>{
   const home=tmp(),port=48964,server=spawn(process.execPath,[path.resolve(import.meta.dirname,'../server.mjs')],{env:{...process.env,AGENTTALK_HOME:home,AGENTTALK_PORT:String(port),AGENTTALK_NO_OFFICE:'1',AGENTTALK_NO_AUTOUPDATE:'1',AGENTTALK_LOCAL_PEERS:'python'},stdio:'ignore'})

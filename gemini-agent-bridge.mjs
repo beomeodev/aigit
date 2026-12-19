@@ -67,62 +67,71 @@ export function checkedState(s, cfg, { requireSend = false, empty = false } = {}
   return s
 }
 
-class AsideRepl {
-  constructor(bin = ASIDE) { this.bin = bin; this.pending = null; this.buf = ''; this.child = null }
-  start() {
-    this.child = spawn(this.bin, ['repl'], { stdio: ['pipe', 'pipe', 'pipe'] })
-    const c = this.child
-    c.stdout.on('data', chunk => this.feed(chunk.toString()))
-    c.stderr.on('data', () => {}) // do not log raw browser/credential output
-    c.on('error', () => this.fail(c)); c.on('exit', () => this.fail(c)); c.stdin.on('error', () => this.fail(c))
-  }
-  fail(c) { if (this.child !== c) return; this.child = null; this.buf = ''; if (this.pending) { const p = this.pending; this.pending = null; clearTimeout(p.timer); p.reject(err('Aside REPL에 연결할 수 없습니다.')) } }
-  feed(chunk) {
-    this.buf += chunk.replace(/\x1b\[[0-9;]*m/g, '')
-    if (this.buf.length > 1000000) { this.close(); return }
-    let i
-    while ((i = this.buf.indexOf('\n')) >= 0) {
-      const line = this.buf.slice(0, i); this.buf = this.buf.slice(i + 1)
-      const m = /@@([a-f0-9]{16})([:!])(.*)$/.exec(line), p = this.pending
-      if (!m || !p || m[1] !== p.id) continue
-      this.pending = null; clearTimeout(p.timer)
-      try { if (m[2] === '!') p.reject(err('Aside에서 Gemini 화면 동작을 완료하지 못했습니다.')); else p.resolve(JSON.parse(m[3])) } catch { p.reject(err('Aside 응답 형식을 확인할 수 없습니다.')) }
-    }
-  }
-  run(body, timeout = 25000) {
-    if (this.pending) return Promise.reject(err('Gemini 브리지가 이미 동작 중입니다.'))
-    if (!this.child) this.start()
+// Aside's non-interactive REPL reads stdin to EOF. A long-lived open stdin can
+// produce no response at all, even when the CLI is installed and logged in.
+// Start a fresh REPL per request; attach only to the same existing browser tab.
+export class AsideRepl {
+  constructor(bin = ASIDE) { this.bin = bin; this.child = null }
+  run(body, timeout = 30000) {
+    if (this.child) return Promise.reject(err('Gemini 브리지가 이미 동작 중입니다.'))
     const id = randomBytes(8).toString('hex')
     const command = `try { const val = await (async () => { ${body.replace(/\n/g, ' ')} })(); console.log('@@${id}:' + JSON.stringify(val ?? null)) } catch { console.log('@@${id}!null') }`
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.close(); reject(err('Aside 화면 동작 시간이 초과되었습니다.')) }, timeout)
-      this.pending = { id, resolve, reject, timer }
-      this.child.stdin.write(command + '\n')
+      const c = spawn(this.bin, ['repl'], { stdio: ['pipe', 'pipe', 'pipe'] }); this.child = c
+      let stdout = '', done = false
+      const finish = (error, value) => { if (done) return; done = true; clearTimeout(timer); if (this.child === c) this.child = null; error ? reject(error) : resolve(value) }
+      const timer = setTimeout(() => { finish(err('Aside REPL 응답 시간이 초과되었습니다.')); c.kill() }, timeout)
+      c.stdout.on('data', chunk => { stdout += chunk.toString(); if (stdout.length > 1000000) { finish(err('Aside 응답이 너무 큽니다.')); c.kill() } })
+      c.stderr.on('data', () => {}) // don't log raw browser or credential details
+      c.on('error', () => finish(err('Aside CLI 실행 파일을 열 수 없습니다.')))
+      c.stdin.on('error', () => { finish(err('Aside REPL에 명령을 전달할 수 없습니다.')); c.kill() })
+      c.on('close', code => {
+        if (done) return
+        const output = stdout.replace(/\x1b\[[0-9;]*m/g, '')
+        const result = output.split(/\r?\n/).map(line => new RegExp('@@'+id+'([:!])(.*)$').exec(line)).find(Boolean)
+        if (code !== 0 || !result) return finish(err('Aside REPL 실행 결과를 확인할 수 없습니다.'))
+        if (result[1] === '!') return finish(err('Aside에서 Gemini 화면 동작을 완료하지 못했습니다.'))
+        try { finish(null, JSON.parse(result[2])) } catch { finish(err('Aside 응답 형식을 확인할 수 없습니다.')) }
+      })
+      // Close stdin so the installed Aside CLI can execute the script immediately.
+      c.stdin.end(command + '\n')
     })
   }
-  close() { const c = this.child; if (c) { c.kill(); this.fail(c) } }
+  close() { this.child?.kill() }
 }
 
 // JSON-encode all configuration/prompt strings, never interpolate them as executable code.
-// After opening the confirmed Agent URL once, never navigate the tab automatically again.
+// Require a real, already-open Agent tab; one-shot REPL-owned tabs may disappear at exit.
 export class AgentBrowser {
-  constructor(cfg, repl = new AsideRepl()) { this.cfg = cfg; this.repl = repl }
+  constructor(cfg, repl = new AsideRepl()) { this.cfg = cfg; this.repl = repl; this.targetId = null }
+  attach() {
+    const allowed = JSON.stringify(this.cfg.url), pinned = JSON.stringify(this.targetId)
+    return `const allowed=${allowed}; const pinned=${pinned}; const valid=raw=>{try{const u=new URL(raw);return u.origin+u.pathname.replace(/\\/$/,'')===allowed&&!u.hash&&[...u.searchParams].every(([k,v])=>k==='pli'&&v==='1')}catch{return false}}; const tabsHere=(await listBrowserTabs()).filter(t=>typeof t.targetId==='string'&&valid(t.url)); const picks=pinned?tabsHere.filter(t=>t.targetId===pinned):tabsHere; if(picks.length!==1)return {problem:pinned?'tab_changed':tabsHere.length?'multiple_tabs':'no_tab'}; const chosen=picks[0]; const ga=await attachBrowserTab(chosen.targetId); if(!valid(ga.url()))return {problem:'tab_changed'};`
+  }
+  checkAttach(result) {
+    if (result?.problem === 'no_tab') throw err('Aside에서 로그인된 Gemini Agent(/agent) 탭을 직접 열어 주세요.')
+    if (result?.problem === 'multiple_tabs') throw err('Aside에 Gemini Agent 탭이 여러 개 있습니다. 하나만 남겨 주세요.')
+    if (result?.problem === 'tab_changed') throw err('처음 선택한 Gemini Agent 탭이 바뀌었습니다. 원래 탭을 열고 브리지를 다시 시작해 주세요.')
+    return result
+  }
   async snapshot(marker = '', diagnostic = false) {
     const cfg = this.cfg
-    // Use a line-safe expression so comment and function line handling cannot corrupt the REPL.
     const reader = pageState.toString().replace(/^\s*\/\/[^\n]*$/gm, '')
-    const code = `let live = false; try { live = !!globalThis.ga && (await ga.evaluate(() => 1)) === 1 } catch {} if (!live) { globalThis.ga = await openTab(${JSON.stringify(cfg.url)}); await sleep(2500) } return await ga.evaluate(({s,m,d}) => (${reader})(s,m,d), ${JSON.stringify({s:cfg.selectors,m:marker,d:diagnostic})})`
-    return this.repl.run(code)
+    const code = `${this.attach()} return {targetId:chosen.targetId,state:await ga.evaluate(({s,m,d}) => (${reader})(s,m,d), ${JSON.stringify({s:cfg.selectors,m:marker,d:diagnostic})})}`
+    const result = this.checkAttach(await this.repl.run(code))
+    if (typeof result?.targetId !== 'string' || !result.state || (this.targetId && result.targetId !== this.targetId)) throw err('Gemini Agent 탭을 확실히 식별하지 못했습니다.')
+    this.targetId = result.targetId
+    return result.state
   }
   async status() { return checkedState(await this.snapshot(), this.cfg) }
   async send(prompt) {
     const cfg = this.cfg
     checkedState(await this.snapshot(), cfg, { empty: true })
-    const selectors = JSON.stringify(cfg.selectors), literal = JSON.stringify(prompt), url = JSON.stringify(cfg.url)
+    const selectors = JSON.stringify(cfg.selectors), literal = JSON.stringify(prompt)
     // Verify both the unique composer and exact Send control. Never click a permission or login button.
     // Return only a boolean; text and secrets never go through stdout.
-    const code = `const S=${selectors}; const p=${literal}; const allowed=${url}; const same=()=> { const u=new URL(ga.url()); return u.origin+u.pathname.replace(/\\/$/,'')===allowed && !u.hash && [...u.searchParams].every(([k,v])=>k==='pli'&&v==='1') }; if (!same()) return false; const q=ga.locator(S.composer); if(await q.count()!==1) return false; const check=async (expect)=>await ga.evaluate(({sel,expect})=> { const a=[...document.querySelectorAll(sel)]; const n=s=>String(s??'').replace(/\\s+/g,' ').trim(); return a.length===1&&n(a[0].value??a[0].innerText??a[0].textContent)===n(expect) }, {sel:S.composer,expect}); if(!(await check(''))) return false; await q.fill(p); await sleep(250); if(!same()||!(await check(p))) return false; const b=ga.locator(S.send); if(await b.count()!==1) return false; const ok=await ga.evaluate(({s})=> { const b=document.querySelector(s.send); const r=b?.getBoundingClientRect(); return !!b && (b.tagName==='BUTTON'||b.getAttribute('role')==='button') && /^(?:send(?: message| prompt)?|보내기|메시지 보내기|전송)$/i.test(String(b.getAttribute('aria-label')||b.getAttribute('title')||b.innerText||'').trim()) && r.width>0 && r.height>0 && !b.disabled && b.getAttribute('aria-disabled')!=='true' && ![...document.querySelectorAll(s.busy)].some(x=>x.getBoundingClientRect().width>0) && (!s.agentMarker||document.querySelectorAll(s.agentMarker).length===1) },{s:S}); if(!ok||!same()) return false; await b.click(); return true`
-    if (!(await this.repl.run(code))) throw err('Gemini Agent 요청을 안전하게 보낼 수 없었습니다. 입력창과 보내기 버튼을 직접 확인해 주세요. 자동 재전송하지 않습니다.')
+    const code = `${this.attach()} const S=${selectors}; const p=${literal}; const same=()=>valid(ga.url()); if (!same()) return false; const q=ga.locator(S.composer); if(await q.count()!==1) return false; const check=async (expect)=>await ga.evaluate(({sel,expect})=> { const a=[...document.querySelectorAll(sel)]; const n=s=>String(s??'').replace(/\\s+/g,' ').trim(); return a.length===1&&n(a[0].value??a[0].innerText??a[0].textContent)===n(expect) }, {sel:S.composer,expect}); if(!(await check(''))) return false; await q.fill(p); await sleep(250); if(!same()||!(await check(p))) return false; const b=ga.locator(S.send); if(await b.count()!==1) return false; const ok=await ga.evaluate(({s})=> { const b=document.querySelector(s.send); const r=b?.getBoundingClientRect(); return !!b && (b.tagName==='BUTTON'||b.getAttribute('role')==='button') && /^(?:send(?: message| prompt)?|보내기|메시지 보내기|전송)$/i.test(String(b.getAttribute('aria-label')||b.getAttribute('title')||b.innerText||'').trim()) && r.width>0 && r.height>0 && !b.disabled && b.getAttribute('aria-disabled')!=='true' && ![...document.querySelectorAll(s.busy)].some(x=>x.getBoundingClientRect().width>0) && (!s.agentMarker||document.querySelectorAll(s.agentMarker).length===1) },{s:S}); if(!ok||!same()) return false; await b.click(); return true`
+    if (this.checkAttach(await this.repl.run(code)) !== true) throw err('Gemini Agent 요청을 안전하게 보낼 수 없었습니다. 입력창과 보내기 버튼을 직접 확인해 주세요. 자동 재전송하지 않습니다.')
   }
   close() { this.repl.close() }
 }

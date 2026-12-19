@@ -14,7 +14,7 @@ cd ~/aigit-gemini
 node gemini-agent-bridge.mjs probe
 ```
 
-The probe opens the Agent URL inside Aside. Sign into Google yourself in Aside if necessary and rerun the command. It prints only counts and structural attributes for the visible input and response candidates. It does not send a prompt. It does not print the messages in your Agent history.
+Before running the probe, **open exactly one normal Gemini Agent tab inside Aside yourself** (on macOS: `open -a Aside "https://gemini.google.com/agent?pli=1"`). Sign into Google yourself if necessary. The probe attaches to that real tab rather than opening an ephemeral REPL tab. It runs a fresh CLI REPL per call and keeps the same selected tab ID while the bridge is running. It prints only counts and structural attributes for the visible input and response candidates. It does not send a prompt. It does not print the messages in your Agent history.
 
 If the response area cannot be identified, manually ask Agent to end a harmless test reply with a unique marker (for example `AIGIT-PROBE-7K4X`). Wait for the reply, then run:
 
@@ -23,6 +23,8 @@ node gemini-agent-bridge.mjs probe AIGIT-PROBE-7K4X
 ```
 
 This adds structural metadata about ancestors of the marker, not the text of the conversation. Use these results to review the local selectors. The optional file `~/.agenttalk/gemini-agent.json` accepts `url` and a `selectors` object with `composer`, `response`, `send`, `busy`, and `agentMarker`. Avoid page-wide or ambiguous selectors. Never share tokens, cookies, credentials or message content.
+
+If your probe times out, try `aside repl "console.log('AIGIT_REPL_OK')"` and `printf "console.log('AIGIT_PIPE_OK')\n" | aside repl`. The bridge closes stdin after each command to support non-interactive CLI versions.
 
 You can verify the repository offline with `npm test`.
 
