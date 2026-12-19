@@ -6,11 +6,11 @@ Goal: add the **consumer Gemini Agent** (the ongoing personal conversation), sep
 - [x] Check Google documentation: Agent is rolling out in South Korea; custom MCP is currently US-only. Use local UI bridge instead of assuming MCP entitlement.
 - [x] Add an owner-only Gemini Agent entry, setup and browser transport.
 - [x] Test turn routing, reply correlation, authorization, no duplicate sends and failure paths offline.
-- [x] Resolve the reported 25-second REPL timeout by switching to stdin-EOF one-shot calls and pinning a normal, already-open Agent tab; add regression tests. Live retest pending.
+- [x] Resolve the reported 25-second REPL timeout by switching to stdin-EOF one-shot calls and pinning a normal, already-open Agent tab; add regression tests. Live retest passed (see consolidated checklist).
 - [x] Confirm the local Aside CLI works on the free plan and attaches to the real Agent page; identify its composer and model response container from a harmless marker probe.
-- [x] Verify the live composer, six response hosts, and the enabled, uniquely matched Korean Send button with a harmless draft; no automated sending yet.
+- [x] Verify the live composer, six response hosts, and the enabled, uniquely matched Korean Send button with a harmless draft; smoke test subsequently passed.
 - [x] Add an isolated, explicitly opted-in one-command round-trip smoke test and verify its orchestration against a simulated Aside CLI.
-- [ ] Confirm actual round trip, then install with the checkout pinned and auto-updates disabled.
+- [x] Owner reported ROUND_TRIP_OK from the actual Gemini Agent and real pinned checkout installation. Recheck after further changes in the checklist below.
 
 Initial scope: one active AIGIT room, text-only, only a freshly correlated reply. Never forward existing personal history, unrelated proactive alerts, or automatic approval actions. Google Agent's single ongoing conversation is not room-isolated. No email, calendar, purchases or account actions are auto-approved. Long-running task delivery and notification consolidation are separate work.
 
@@ -22,7 +22,7 @@ References: https://support.google.com/gemini/answer/19051148 and https://suppor
 - [x] One-time private pairing, exact numeric owner identity, restricted API allowlist, local token/state storage, explicit room subscription.
 - [x] Room/agent selection and creation, owner text/mentions, new messages with sender labels, generic card alerts; no auto-approval or bulk history transfer.
 - [x] Automated mock Bot API and isolated AIGIT/Gemini-seat round-trip test, including duplicate update and privacy guards.
-- [ ] Live BotFather setup and real Telegram-to-AIGIT-to-Gemini round trip on user's Mac mini.
+- Live acceptance: see consolidated checklist below.
 - [ ] Later: user-authorized attachments/voice, official usage queries, consolidated notification policies and routing.
 
 # NAVER Bird web guest (personal fork)
@@ -30,7 +30,7 @@ References: https://support.google.com/gemini/answer/19051148 and https://suppor
 - [x] Official Bird browser and website sign-in documented; no verified public Bird task API; no automation of NAVER services.
 - [x] Add dedicated Bird web guest preset and localized setup hints.
 - [x] Isolated Bird/Pickle auth, invited-room isolation, duplicate-request protection, owner-label and CROWN mock round-trip tests.
-- [ ] User-authorized real Bird login and one harmless round trip.
+- Live acceptance: see consolidated checklist below.
 - [ ] Evaluate optional periodic check, only if supported and needed; no event push claimed.
 
 # CROWN Core P0 (personal fork)
@@ -40,5 +40,39 @@ References: https://support.google.com/gemini/answer/19051148 and https://suppor
 - [x] Deterministic recipient recommendation and explicit owner single-recipient dispatch, optional automatic choice of fresh-known ready target; no automatic retries or switching providers.
 - [x] Durable task IDs, request/participant/result correlation, uncertain state and owner result review; no card or external action approval.
 - [x] Terminal commands and owner-only local API; isolated integration tests and simulated CLI RPC tests.
-- [ ] Real Mac CLI quota responses, actual CROWN-to-agent round trip; verify Antigravity JSON schema before normalizing.
+- Live acceptance: see consolidated checklist below.
 - [ ] Telegram CROWN commands and natural-language intent mapping, notification consolidation and later approval workflows.
+
+# Consolidated live acceptance — run together when the Mac is available
+
+Do not interrupt development waiting for device access. The checked items below reflect owner-reported real setup, not merely simulated tests. Do not re-run destructive or account-changing actions. Run the unchecked items in order on the user's Mac, after all pending changes have been pulled.
+
+Already verified by the owner:
+- [x] Fork checkout installed on Jang-server; AIGIT server registered for automatic startup.
+- [x] Aside REPL and authenticated Gemini Agent single-tab browser connection.
+- [x] Gemini Agent real isolated AIGIT smoke test: ROUND_TRIP_OK.
+- [x] Codex MCP attached; Antigravity CLI 1.6.1 MCP attached; obsolete Gemini CLI removed.
+- [x] Bird installed and registered; Bird feature revision pulled and server restarted.
+- [x] Chess service moved to private tailnet port 9443, leaving default HTTPS port available. No public exposure of owner API intended.
+
+Pending grouped device/account checks:
+- [ ] Pull the latest feature branch, restart AIGIT when idle, check status, confirm the pinned local checkout and disabled upstream auto-update.
+- [ ] Reconfirm Gemini Agent is visible and answer one harmless request after CROWN changes; avoid duplicate live tabs/rooms.
+- [ ] Query Codex via `crown usage refresh codex`; compare windows against official account usage. Inspect Antigravity via `crown usage inspect antigravity`; validate its actual JSON shape before writing an importer. Never send raw account data or secrets to another agent.
+- [ ] Verify CROWN registry shows actual dispatch routes versus connected MCP-only clients. Check Antigravity's available incoming work transport; do not assume MCP installation enables remote wake-up.
+- [ ] Run a CROWN draft → plan (no send) → explicit dispatch → tagged response → result review; confirm saved state after restart. Try a known-exhausted and unknown-quota case without sending a real extra job.
+- [ ] Pair dedicated CROWN Telegram bot using the local one-time private pairing flow; confirm private owner only, /agents, /rooms, room selection, one harmless round trip and no replay/duplicates. Do not paste token or pairing code into chat.
+- [ ] Verify guest-only Tailscale HTTPS/Funnel separation from the private chess service and owner AIGIT port before enabling any web guests. Do not expose the owner port.
+- [ ] Bird: dedicated web guest login, invited-room isolation, one BIRD-01/BIRD_OK response from the actual Bird app. No automated periodic checking unless native support is confirmed.
+- [ ] Dots: check actual account's custom MCP availability and dedicated guest configuration; test only an authorized minimal round trip. No browser extraction or unsupported endpoint.
+- [ ] Muse: configure supported local connection and verify one harmless round trip.
+- [ ] Pickle: finish account setup when the owner is ready, configure supported connector/guest, test harmless response and original approval UI.
+- [ ] After notification integration is built: verify one canonical alert per event via Telegram, distinguish separate messages/events, ensure high-priority alerts aren't suppressed, then optionally disable redundant notifications in original apps.
+
+# Next recommended development — notification inbox P1 (not started)
+
+- [ ] Generic local owner-controlled event envelope: source, stable source event ID, event type, timestamp, importance, summary, canonical resource ID when available.
+- [ ] Exact duplicate detection and cross-source consolidation only on reliable common identifiers; ambiguous similarities must not silently suppress alerts. Preserve event provenance and count.
+- [ ] Priority rules, digest queue, delivery state and explicit owner-only settings. Never auto-approve requests or actions in cards.
+- [ ] Connect actual supported incoming event routes incrementally. AIGIT room replies and unrelated proactive provider notifications are distinct; do not scrape native notifications or assume every agent can push to AIGIT. Prefer a single authorized source for Gmail/Calendar events rather than asking every agent to monitor them.
+- [ ] Simulated duplicate/restart/error/privacy regression tests before real Telegram delivery or provider notification changes.
