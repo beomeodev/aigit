@@ -14,6 +14,7 @@ import { orcaSend } from './orca-relay.mjs'
 import { version as appVersion } from './app.mjs'
 import { startWebGuest, webStore, WEB_MUX, PRESETS, guestOf } from './webguest.mjs'
 import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from './pickle-passkey.mjs'
+import { GEMINI_AGENT, GEMINI_AGENT_NAME } from './gemini-agent-config.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -29,7 +30,7 @@ const plugView = (r) => { const v = view(r); v.messages = v.messages.map((m) => 
 const sh = (n) => String(n || '').split(' - ')[0].trim()
 const RESERVED = /^(주최자|방\s*주인|안내|owner|host|system|시스템|나$)/i, ownerLike = (n) => RESERVED.test(n) || (!!settings().owner && String(n).trim().startsWith(settings().owner.replace(/님$/, '')))
 const nrm = (n) => String(n || '').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF\u2060\u00AD\s]+/g, ' ').trim().toLowerCase()   // 보이지 않는 글자·전각 차이를 지워 이름을 맞춘다(검수 낮음: U+200B 등으로 손님 이름 위장)
-const webNames = () => new Set([...Object.values(PRESETS).map((x) => nrm(x.name)), ...(() => { try { return WEBS.read().guests.map((g) => nrm(g.name)) } catch { return [] } })()])   // 웹 손님 이름(피클 (웹)·키링 (웹) 등). 플러그인 참가자가 이 이름을 못 쓰게 한다(검수 중간: 이름·아이콘 위장)
+const webNames = () => new Set([nrm(GEMINI_AGENT_NAME), ...Object.values(PRESETS).map((x) => nrm(x.name)), ...(() => { try { return WEBS.read().guests.map((g) => nrm(g.name)) } catch { return [] } })()])   // 웹 손님 이름(피클 (웹)·키링 (웹) 등). 플러그인 참가자가 이 이름을 못 쓰게 한다(검수 중간: 이름·아이콘 위장)
 function toolName(raw, others, { plugin = false } = {}) {   // 플러그인 참가자 이름: 주인·안내 같은 이름, 방 안 다른 참가자(크루·피클·뮤즈·웹 손님)와 같은 이름은 받지 않는다
   const name = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 60); if (!name) throw bad('플러그인 참가자 이름이 없습니다')
   if (ownerLike(name) || ownerLike(sh(name))) throw bad('쓸 수 없는 이름입니다')
@@ -37,7 +38,7 @@ function toolName(raw, others, { plugin = false } = {}) {   // 플러그인 참�
   if (others.some((o) => o.machine !== 'tool' && (o.name === name || sh(o.name) === sh(name)))) throw bad(`이미 있는 참가자와 같은 이름입니다: ${name}`)
   return name
 }
-const PLUG_HARNESS = (h) => { const x = String(h || 'tool').trim().slice(0, 20); return PRESETS[x.toLowerCase()] ? 'tool' : x }   // 플러그인은 웹 손님 아이콘(pickle·keyring)을 쓸 수 없다(검수 중간)
+const PLUG_HARNESS = (h) => { const x = String(h || 'tool').trim().slice(0, 20); return (PRESETS[x.toLowerCase()] || x.toLowerCase() === GEMINI_AGENT) ? 'tool' : x }   // 플러그인은 웹 손님 아이콘(pickle·keyring)을 쓸 수 없다(검수 중간)
 const VERSION = appVersion(DIR) || '0'
 const CFG = settings()   // 사용자별 설정 ~/.agenttalk/config.json(없으면 예시값, 12-01 배포판)
 const machines = [{ id: 'local', label: (spawnSync('scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).stdout || os.hostname()).trim() }, ...CFG.machines]
@@ -87,7 +88,7 @@ async function peerList() { // PC별로: 이 PC = Claude 세션 + 오르카 + �
   const [base, orca] = await Promise.all([peerCache.list ? Promise.resolve(peerCache.list) : refreshPeers(), orcaSessions()])
   if (Date.now() - peerCache.at > 12000) refreshPeers()
   const l = base.map((m) => ({ ...m, sessions: [...m.sessions] }))
-  l[0].sessions = [...orca, ...l[0].sessions, ...pickleMachine().sessions.map((x) => ({ ...x, key: 'pickle:' + x.name, mux: '피클', harness: 'pickle', machine: PICKLE })), ...museMachine().sessions.map((x) => ({ ...x, key: 'muse:' + x.name, mux: '뮤즈', harness: 'muse', machine: MUSE })), ...toolMachine().sessions.map((x) => ({ ...x, key: 'tool:' + x.tool, mux: '도구', harness: x.harness, machine: TOOL })), ...asideMachine().sessions.map((x) => ({ ...x, key: 'aside:' + x.sessionId, mux: '어사이드', harness: 'aside', machine: ASIDE })), ...dotsMachine().sessions.map((x) => ({ ...x, key: 'dots:' + x.name, mux: 'Dots', harness: 'dots', machine: DOTS })), ...webMachine().sessions.map((x) => ({ ...x, machine: WEB }))]
+  l[0].sessions = [...orca, ...l[0].sessions, ...pickleMachine().sessions.map((x) => ({ ...x, key: 'pickle:' + x.name, mux: '피클', harness: 'pickle', machine: PICKLE })), ...museMachine().sessions.map((x) => ({ ...x, key: 'muse:' + x.name, mux: '뮤즈', harness: 'muse', machine: MUSE })), ...geminiAgentMachine().sessions, ...toolMachine().sessions.map((x) => ({ ...x, key: 'tool:' + x.tool, mux: '도구', harness: x.harness, machine: TOOL })), ...asideMachine().sessions.map((x) => ({ ...x, key: 'aside:' + x.sessionId, mux: '어사이드', harness: 'aside', machine: ASIDE })), ...dotsMachine().sessions.map((x) => ({ ...x, key: 'dots:' + x.name, mux: 'Dots', harness: 'dots', machine: DOTS })), ...webMachine().sessions.map((x) => ({ ...x, machine: WEB }))]
   return l
 }
 const tunnels = new Map(), tried = new Map()
@@ -194,7 +195,13 @@ const webMachine = () => { const c = WEBS.read(); return { id: WEB, label: '웹 
 const webGuest = (key) => { const id = String(key || '').replace(/^web:/, '').replace(/^guest$/, 'pickle'); const g = WEBS.read().on && WEBS.guests().find((x) => x.id === id); if (!g) throw bad('웹 연결이 꺼져 있거나 없는 손님입니다'); return g }
 const TOOL = 'toolrun'; let toolSeen = 0, toolList = []   // 도구 다리(12-02): Claude Code·Codex·Gemini를 초대 목록에 띄우고 차례마다 그 도구를 돌린다
 const toolMachine = () => ({ id: TOOL, label: '도구', error: null, sessions: Date.now() - toolSeen < 60000 ? toolList.map((x) => ({ name: x.name, tool: x.tool, harness: x.harness, status: 'idle', program: true })) : [] })
-const PROGRAMS = new Set([PICKLE, MUSE, ASIDE, DOTS, TOOL])
+// Gemini Agent has one ongoing conversation. Only one open, non-archived AIGIT chat may use it.
+let geminiAgentSeen = 0, geminiAgentReady = false
+const geminiAgentMachine = () => ({ id: GEMINI_AGENT, sessions: geminiAgentReady && Date.now() - geminiAgentSeen < 35000 ? [{ name: GEMINI_AGENT_NAME, key: 'gemini-agent:personal', machine: GEMINI_AGENT, harness: GEMINI_AGENT, mux: 'Gemini Agent', status: 'idle', program: true }] : [] })
+const geminiAgentRooms = () => [...rooms.values()].filter(r => R.isChat(r) && !r.archived && r.status !== 'done' && r.people.some(p => p.machine === GEMINI_AGENT && ['invited','joined'].includes(p.state)))
+const activeGeminiSeat = (r,p) => !r.archived && r.status !== 'done' && ['invited','joined'].includes(p.state) && geminiAgentRooms().length === 1 && geminiAgentRooms()[0].id === r.id
+const assertGeminiRoom = (except) => { if (geminiAgentRooms().some(r => r.id !== except)) throw bad('Gemini Agent는 한 대화방에서만 연결할 수 있습니다. 기존 방에서 내보내거나 닫아 주세요.', 409) }
+const PROGRAMS = new Set([PICKLE, MUSE, ASIDE, DOTS, TOOL, GEMINI_AGENT])
 // 피클·뮤즈의 이름과 아바타: 다리가 앱에서 읽어 올려 주고, 화면이 그걸 쓴다
 const PROF = path.join(HOME, 'profiles.json')
 const profiles = () => { try { return JSON.parse(fs.readFileSync(PROF, 'utf8')) } catch { return {} } }
@@ -290,7 +297,7 @@ http.createServer(async (q, s) => {
     if (seg[1] === 'setup' && isOwner) { // 설정 패널: 방 주인 화면만. 터미널 aigit setup·connect와 같은 함수
       const S = await import('./setup.mjs'), name = String(body.name || '')
       try {
-        if (q.method === 'GET' && !seg[2]) return send(await S.statusData())
+        if (q.method === 'GET' && !seg[2]) { const st=await S.statusData(); st.agents[GEMINI_AGENT].browserReady=geminiAgentMachine().sessions.length>0; return send(st) }
         if (seg[2] === 'star') { // GitHub 별(12-02): 처음 한 번만 묻고, 「예」일 때만 누른다
           const St = await import('./star.mjs')
           if (q.method === 'GET') return send({ ask: !St.asked(), url: St.URL })
@@ -345,6 +352,11 @@ http.createServer(async (q, s) => {
         }
       } catch (e) { if (e.c) throw e; throw bad(String(e.message || e).slice(0, 400)) }
       throw bad('없는 설정 주소', 404)
+    }
+    if (seg[1] === GEMINI_AGENT && isOwner) { // owner-only local browser bridge; no public guest endpoint
+      if (q.method === 'POST') { geminiAgentSeen = Date.now(); geminiAgentReady = body.ready === true }
+      const rs = geminiAgentRooms(); if (rs.length !== 1) return send({ seats: [], conflict: rs.length > 1 })
+      const r = rs[0]; return send({ seats: r.ready ? r.people.filter(p => p.machine === GEMINI_AGENT && ['invited','joined'].includes(p.state)).map(p => ({ room:r.id, pid:p.id, name:p.name, code:`${PORT}.${r.id}.${p.token}` })) : [] })
     }
     if (seg[1] === DOTS && isOwner) { // 닷츠 다리: 맡을 자리
       dotsSeen = Date.now()
@@ -418,11 +430,12 @@ http.createServer(async (q, s) => {
           const name = toolName(w.name, picked, { plugin: true })
           if (!picked.some((y) => y.key === 'tool:' + name)) picked.push({ key: 'tool:' + name, name, machine: 'tool', sessionId: null, appId: null, bridge: null, orca: null, harness: PLUG_HARNESS(w.harness), mux: '플러그인' }); continue }
           const x = all.find((y) => y.machine === w.machine && y.key === w.key); if (!x) throw bad('보관했거나 없는 세션입니다')
-          if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
+          if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL, GEMINI_AGENT ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
           if (!picked.some((y) => y.machine === x.machine && y.key === x.key)) picked.push({ key: x.key, name: x.name, machine: x.machine, sessionId: x.sessionId || null, appId: x.machine === 'local' ? x.appId || null : null, bridge: x.machine === 'local' ? null : x.bridgeSessionId || null, orca: x.orca || null, harness: x.harness, mux: x.mux })
         }
         for (const x of picked) if (x.machine === 'tool') toolName(x.name, picked, { plugin: x.mux !== WEB_MUX })   // 뒤에 온 크루·웹 손님 이름과도 겹치지 않게
-        if (isPlugin && picked.some((x) => x.machine === ASIDE)) throw bad('어사이드는 브라우저를 직접 움직여서 방 주인 화면에서만 초대할 수 있습니다', 403)   // 검수 높음 2
+        if (isPlugin && picked.some((x) => [ASIDE, GEMINI_AGENT].includes(x.machine))) throw bad('브라우저 다리(Aside, Gemini Agent)는 방 주인 화면에서만 초대할 수 있습니다', 403)   // 검수 높음 2
+        if (picked.some(x => x.machine === GEMINI_AGENT)) assertGeminiRoom()
         if (isPlugin && !picked.some((x) => x.machine === 'tool')) throw bad('플러그인으로 여는 방에는 나(플러그인 참가자)가 있어야 합니다', 403)
         const r = R.newChat({ who: picked }); r.people.forEach((p, i) => { p.appId = picked[i].appId }); if (isPlugin) r.via = 'plugin'; const tt = String(body.title || '').trim().slice(0, 200); if (tt) r.title = tt; rooms.set(r.id, r); save(r)   // 방 이름은 만들 때 함께(플러그인은 rename 못 함, 재검수 중간 1)
         for (const p of r.people) p.leased = Date.now() + 60000; await prepare(r); for (const p of r.people) p.leased = 0
@@ -454,6 +467,7 @@ http.createServer(async (q, s) => {
     const r = rooms.get(seg[2]); if (!r) throw bad('없는 방', 404)
     const p = r.people.find((x) => same(tok, x.token)); if (!isOwner && !p && !(isPlugin && plugOK(r))) throw bad('권한 없음', 403)
     const act = seg[3]
+    if (isOwner && q.method === 'POST' && (['tell','resume','reinvite'].includes(act) || (act === 'archive' && !body.on)) && r.people.some(p => p.machine === GEMINI_AGENT && (['invited','joined'].includes(p.state) || (act === 'reinvite' && p.id === body.pid)))) assertGeminiRoom(r.id)
     if (isPlugin && !p) { if (q.method === 'GET' && !act) return send(plugView(r)); if (!(q.method === 'POST' && act === 'add')) throw bad('권한 없음', 403) }   // 플러그인 열쇠: 읽기와 플러그인 참가자 더하기만
     if (q.method === 'POST' && isOwner && act === 'plugins') { r.plugins = !!body.on; save(r); return send({ ok: true }) }   // 방 주인이 이 방을 플러그인에 열거나 닫음
     if (q.method === 'GET' && !act && isOwner) { if (r.readN !== r.messages.length) { r.readN = r.messages.length; save(r) } return send(view(r)) }   // 방 주인이 방을 열어 보고 있으면 다 읽음(목록 알림 숫자, 12-01)
@@ -477,7 +491,8 @@ http.createServer(async (q, s) => {
         if (w.machine === WEB) { if (!isOwner) throw bad('웹 연결 참가자는 방 주인 화면에서만 초대할 수 있습니다', 403); const g = webGuest(w.key); const back = r.people.find((x) => guestOf(x) === g.id); const clash = r.people.find((x) => x.state !== 'left' && guestOf(x) !== g.id && (x.name === (back?.name || g.name) || sh(x.name) === sh(g.name))); if (clash) throw bad(`방에 같은 이름의 다른 참가자가 있어 손님을 넣지 못합니다: ${g.name}`); const p = R.chatAdd(r, { key: 'tool:' + (back?.name || g.name), name: back?.name || g.name, machine: 'tool', harness: g.id, mux: WEB_MUX }, (x) => guestOf(x) === g.id); if (p) added.push(p); continue }
         if (w.machine === 'tool') { const name = toolName(w.name, r.people, { plugin: true }); const p = R.chatAdd(r, { key: 'tool:' + name, name, machine: 'tool', harness: PLUG_HARNESS(w.harness), mux: '플러그인' }, (x) => x.mux !== WEB_MUX); if (p) added.push(p); continue }
         const x = all.find((y) => y.machine === w.machine && y.key === w.key); if (!x) throw bad('보관했거나 없는 세션입니다')
-        if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
+        if (![ 'local', ORCA, PICKLE, MUSE, ASIDE, DOTS, TOOL, GEMINI_AGENT ].includes(x.machine) && !x.bridgeSessionId) throw bad(`${x.name}: 원격 제어가 꺼져 있어 초대가 닿지 않습니다`)
+        if (x.machine === GEMINI_AGENT) assertGeminiRoom(r.id)
         const p = R.chatAdd(r, { key: x.key, name: x.name, machine: x.machine, sessionId: x.sessionId || null, appId: x.machine === 'local' ? x.appId || null : null, bridge: x.machine === 'local' ? null : x.bridgeSessionId || null, orca: x.orca || null, harness: x.harness, mux: x.mux })
         if (p) added.push(p)
       }
@@ -488,7 +503,7 @@ http.createServer(async (q, s) => {
       if (!R.isChat(r)) throw bad('대화방에서만 내보낼 수 있습니다'); const x = r.people.find((y) => y.id === body.pid); if (!x) throw bad('없는 참가자', 404)
       R.chatLeave(r, x, '내보냄'); save(r); bump(r); pushOrca(r); return send({ ok: true }) }
     if (q.method === 'POST' && isOwner && act === 'pin') { r.pin = !!body.on; save(r); return send({ ok: true }) }
-    if (q.method === 'POST' && isOwner && act === 'archive') { r.archived = !!body.on; save(r); return send({ ok: true }) }
+    if (q.method === 'POST' && isOwner && act === 'archive') { r.archived = !!body.on; save(r); bump(r); return send({ ok: true }) }
     if (q.method === 'POST' && isOwner && act === 'delete') { // 화면에서 한 번 더 묻고 부른다. 진행 중이면 먼저 끝내 참가자를 돌려보낸다
       if (r.status !== 'done') { R.finish(r, '주최자가 방을 지웠습니다.'); bump(r) }
       rooms.delete(r.id); try { fs.unlinkSync(path.join(HOME, 'rooms', r.id + '.json')) } catch {}; office?.nudge()
@@ -518,6 +533,8 @@ http.createServer(async (q, s) => {
       save(r); bump(r); return send({ ok: true })
     }
     if (!p) throw bad('권한 없음', 403)
+    if (p.machine === GEMINI_AGENT && !['wait','say','pass','leave'].includes(act)) throw bad('Gemini Agent 다리는 텍스트 차례만 처리합니다.',403)
+    if (p.machine === GEMINI_AGENT && act !== 'leave' && !activeGeminiSeat(r,p)) { if (act === 'wait') return send({ state:'done' }); throw bad('Gemini Agent 연결이 해제되었습니다.',403) }
     if (q.method === 'POST' && p && p.machine === 'tool' && act === 'post') { R.chatPost(r, p, body.text || ''); save(r); bump(r); pushOrca(r); return send({ ok: true, n: r.messages.length }) } // 플러그인 참가자: 차례 없이 말함
     if (q.method === 'POST' && PROGRAMS.has(p.machine) && act === 'card') { upsertCard(r, body); save(r); bump(r); return send({ ok: true }) } // 차례와 상관없이 올림
     if (q.method === 'POST' && PROGRAMS.has(p.machine) && act === 'aside') { if (r.status === 'done') throw bad('끝난 회의입니다'); if (p.state === 'left') throw bad('방에서 나간 참가자입니다', 403); R.post(r, p.name, body.text || '', 'talk', p.id); keepSrc(r, body.src); save(r); bump(r); return send({ ok: true }) }
@@ -533,7 +550,7 @@ http.createServer(async (q, s) => {
     if (q.method === 'GET' && act === 'wait') {
       p.waitAt = Date.now(); R.isChat(r) ? R.chatJoin(r, p) : R.join(r, p); save(r); bump(r); pushOrca(r)
       let done = false
-      const w = { r, p, check() { if (done) return; const x = R.isChat(r) ? R.chatWaitFor(r, p) : R.waitFor(r, p); if (x.state !== 'wait') end(x) } }
+      const w = { r, p, check() { if (done) return; if (p.machine === GEMINI_AGENT && !activeGeminiSeat(r,p)) return end({state:'done'}); const x = R.isChat(r) ? R.chatWaitFor(r, p) : R.waitFor(r, p); if (x.state === 'turn' && p.machine === GEMINI_AGENT) x.turnId = `${r.id}:${p.id}:${p.seen || 0}`; if (x.state !== 'wait') end(x) } }
       const end = (x) => { done = true; waiters.delete(w); clearTimeout(t); save(r); send(x) }
       const t = setTimeout(() => end({ state: 'wait' }), 25000); s.on('close', () => { if (!done) { done = true; waiters.delete(w); clearTimeout(t) } })
       waiters.add(w); return w.check()

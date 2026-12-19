@@ -51,6 +51,8 @@ aigit status
 
 ## Connect agents
 
+**Experimental personal fork:** the browser-based Gemini Agent is separate from Gemini chat and Gemini CLI. See [probe and test instructions](docs/gemini-agent.md). Live sign-in/round-trip verification is pending.
+
 Open the chat window → **gear icon** → **Connect**. Or from a terminal:
 
 | Agent / tool | Command | You need |

@@ -1,6 +1,6 @@
 // 에이지트 설치·연결(12-01 배포판). 터미널 명령(aigit setup …)과 화면(설정 패널, 서버의 /api/setup)이 같은 함수를 쓴다.
 //   aigit setup               서버를 로그인할 때 자동으로 뜨게 등록하고 지금 띄운다(설정 파일이 없으면 만든다)
-//   aigit connect <이름>       muse | aside | pickle | dots — 준비물을 확인하고(로그인 등) 그 다리를 자동 실행에 등록한다
+//   aigit connect <이름>       muse | aside | pickle | dots | gemini-agent — 준비물을 확인하고(로그인 등) 그 다리를 자동 실행에 등록한다
 //                             claude | codex | antigravity | gemini | cursor | kimi — 그 도구에 에이지트 MCP를 붙인다
 //   aigit disconnect <이름>    그 다리·도구만 뺀다(기록·로그인은 남긴다)
 //   aigit status              서버·다리·도구·준비물 상태
@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { DIR, HOME, settings } from './settings.mjs'
+import { GEMINI_AGENT, GEMINI_AGENT_NAME, readAgentConfig } from './gemini-agent-config.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
 const NODE = process.execPath
@@ -20,6 +21,7 @@ const WIN_DIRS = () => [path.join(os.homedir(), '.local', 'bin'), path.join(proc
 export const SERVICES = {
   server: { file: 'server.mjs', args: [], label: '대화방 서버' },
   muse: { file: 'muse-bridge.mjs', args: ['run'], label: '뮤즈' },
+  [GEMINI_AGENT]: { file: 'gemini-agent-bridge.mjs', args: ['run'], label: GEMINI_AGENT_NAME },
   aside: { file: 'aside-bridge.mjs', args: ['run'], label: 'Aside' },
   pickle: { file: 'pickle-bridge.mjs', args: ['run'], label: '피클' },
   dots: { file: 'dots-bridge.mjs', args: ['run'], label: 'Dots' },
@@ -129,7 +131,7 @@ export function restartAll() {
   else spawn(c[0], c.slice(1), { detached: true, stdio: 'ignore' }).unref()
 }
 export function restartBridges() {
-  for (const k of ['muse', 'aside', 'pickle', 'dots', 'toolbridge']) {
+  for (const k of ['muse', 'aside', 'pickle', 'dots', GEMINI_AGENT, 'toolbridge']) {
     if (!installed(k)) continue
     if (MAC) spawnSync('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${label(k)}`], { stdio: 'ignore' })
     else if (WIN) { remove(k, { keepFile: true }); spawnSync('wscript', [vbsPath(k)], { stdio: 'ignore', windowsHide: true }) }
@@ -205,9 +207,10 @@ export async function connect(k, { inServer = false, interactive = false } = {})
   if (TOOLS[k]) { const msg = connectTool(k)   // 도구는 MCP 경로만 적으면 됨(서버는 도구가 처음 부를 때 뜸)
     if (['claude', 'codex', 'gemini'].includes(k)) { if (!installed('server') && !inServer) await setup({ inServer }).catch(() => {}); ensureBridge('toolbridge') }   // 헤드리스 도구를 연결하면 도구 다리를 켠다(초대 목록에 뜨고 차례마다 돌린다)
     return msg }
-  if (!SERVICES[k] || k === 'server') throw new Error(`연결할 수 있는 것: muse, aside, pickle, ${Object.keys(TOOLS).join(', ')}`)
+  if (!SERVICES[k] || k === 'server') throw new Error(`연결할 수 있는 것: muse, aside, pickle, gemini-agent, ${Object.keys(TOOLS).join(', ')}`)
   const pre = installed('server') ? '' : await setup({ inServer })
-  if (k === 'muse' || k === 'aside') { const a = asideState(); if (!a.ok) throw new Error(a.why) }
+  if (k === 'muse' || k === 'aside' || k === GEMINI_AGENT) { const a = asideState(); if (!a.ok) throw new Error(a.why) }
+  if (k === GEMINI_AGENT && !readAgentConfig()) throw new Error('Gemini Agent 설정(gemini-agent.json)을 확인해 주세요.')
   if (k === 'dots' && !dotsReady()) throw new Error('설정 화면의 Dots에서 슬랙 토큰을 넣고 닷과의 DM을 먼저 골라 주세요.')
   if (k === 'pickle') {
     if (!nodeOk()) throw new Error(`피클 연결에는 Node 22.18 이상이 필요합니다(지금 ${process.versions.node}).`)
@@ -218,19 +221,19 @@ export async function connect(k, { inServer = false, interactive = false } = {})
     }
   }
   install(k)
-  return [pre, `${SERVICES[k].label}를 연결했습니다.${k === 'muse' ? ' Aside 브라우저에서 muse.ai에 로그인되어 있어야 대화합니다.' : ''}`].filter(Boolean).join('\n')
+  return [pre, `${SERVICES[k].label}를 연결했습니다.${k === 'muse' ? ' Aside 브라우저에서 muse.ai에 로그인되어 있어야 대화합니다.' : k === GEMINI_AGENT ? ' Aside에서 gemini.google.com/agent에 로그인하세요. 화면을 확인한 뒤 초대 목록에 표시됩니다.' : ''}`].filter(Boolean).join('\n')
 }
 export function disconnect(k) {
   if (TOOLS[k]) { const msg = connectTool(k, false); if (['claude', 'codex', 'gemini'].includes(k) && !['claude', 'codex', 'gemini'].some((t) => t !== k && which(TOOLS[t].bin)) && installed('toolbridge')) remove('toolbridge'); return msg }
-  if (!SERVICES[k] || k === 'server') throw new Error('뺄 수 있는 것: muse, aside, pickle, ' + Object.keys(TOOLS).join(', '))
+  if (!SERVICES[k] || k === 'server') throw new Error('뺄 수 있는 것: muse, aside, pickle, gemini-agent, ' + Object.keys(TOOLS).join(', '))
   remove(k); return `${SERVICES[k].label} 연결을 뺐습니다.`
 }
 export async function statusData() {
   const a = asideState(), h = await hello()
   return {
     server: { up: !!h, autostart: installed('server'), dir: DIR, version: h?.version || null },
-    agents: Object.fromEntries(['pickle', 'muse', 'aside', 'dots'].map((k) => [k, { label: SERVICES[k].label, connected: installed(k), running: running(k),
-      ready: k === 'pickle' ? pickleLogged() : k === 'dots' ? dotsReady() : a.ok, need: k === 'dots' ? (dotsReady() ? null : 'token') : k === 'pickle' ? (nodeOk() ? (pickleLogged() ? null : 'login') : 'node') : (a.ok ? null : a.need), why: k === 'dots' ? null : k === 'pickle' ? (nodeOk() ? null : `Node 22.18 이상 필요(지금 ${process.versions.node})`) : (a.ok ? null : a.why) }])),
+    agents: Object.fromEntries(['pickle', 'muse', 'aside', 'dots', GEMINI_AGENT].map((k) => [k, { label: SERVICES[k].label, connected: installed(k), running: running(k),
+      ready: k === GEMINI_AGENT ? a.ok && !!readAgentConfig() : k === 'pickle' ? pickleLogged() : k === 'dots' ? dotsReady() : a.ok, need: k === GEMINI_AGENT && !readAgentConfig() ? 'config' : k === 'dots' ? (dotsReady() ? null : 'token') : k === 'pickle' ? (nodeOk() ? (pickleLogged() ? null : 'login') : 'node') : (a.ok ? null : a.need), why: k === GEMINI_AGENT && !readAgentConfig() ? 'Gemini Agent 설정 파일을 확인하세요.' : k === 'dots' ? null : k === 'pickle' ? (nodeOk() ? null : `Node 22.18 이상 필요(지금 ${process.versions.node})`) : (a.ok ? null : a.why) }])),
     tools: Object.fromEntries(Object.keys(TOOLS).map((k) => [k, { label: TOOLS[k].label, ...toolState(k) }])),
     node: process.versions.node, platform: process.platform, config: path.join(HOME, 'config.json'),
   }

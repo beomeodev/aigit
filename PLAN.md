@@ -1,0 +1,14 @@
+# Gemini Agent integration (personal fork)
+
+Goal: add the **consumer Gemini Agent** (the ongoing personal conversation), separately from Gemini CLI. Reuse AIGIT's local, owner-controlled room/turn protocol and the Aside browser already used by the Muse bridge. No Gemini API key, no public Funnel required for this bridge.
+
+- [x] Pin and verify AIGIT v0.6.6 (`d55a8b1`); 86 baseline tests pass.
+- [x] Check Google documentation: Agent is rolling out in South Korea; custom MCP is currently US-only. Use local UI bridge instead of assuming MCP entitlement.
+- [x] Add an owner-only Gemini Agent entry, setup and browser transport.
+- [x] Test turn routing, reply correlation, authorization, no duplicate sends and failure paths offline.
+- [ ] Verify current Agent page selectors and real subscription/session on a supported machine (user signs in directly; never collect credentials).
+- [ ] Confirm actual round trip, then install with the checkout pinned and auto-updates disabled.
+
+Initial scope: one active AIGIT room, text-only, only a freshly correlated reply. Never forward existing personal history, unrelated proactive alerts, or automatic approval actions. Google Agent's single ongoing conversation is not room-isolated. No email, calendar, purchases or account actions are auto-approved. Long-running task delivery and notification consolidation are separate work.
+
+References: https://support.google.com/gemini/answer/19051148 and https://support.google.com/gemini/answer/17209137
