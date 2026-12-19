@@ -2,7 +2,7 @@
 
 This branch connects the **consumer Gemini personal Agent** at `https://gemini.google.com/agent`, not the regular Gemini chat, Gemini API, or Gemini CLI. The Gemini CLI connector remains independent.
 
-**Status:** Server, settings, and bridge tests use simulated browser responses. A real signed-in Agent page and Aside CLI have not yet completed a round trip. Google changes its UI; the default selectors are candidates, not a confirmed live-page schema.
+**Status:** A real signed-in Agent page and local Aside CLI have been probed successfully, including the response container around a manually sent harmless marker. Automated tests still use simulated browser responses; the live send control and end-to-end turn round trip remain to be verified. Google can change its UI.
 
 ## 1. Read-only probe (no installation of AIGIT)
 

@@ -7,7 +7,8 @@ Goal: add the **consumer Gemini Agent** (the ongoing personal conversation), sep
 - [x] Add an owner-only Gemini Agent entry, setup and browser transport.
 - [x] Test turn routing, reply correlation, authorization, no duplicate sends and failure paths offline.
 - [x] Resolve the reported 25-second REPL timeout by switching to stdin-EOF one-shot calls and pinning a normal, already-open Agent tab; add regression tests. Live retest pending.
-- [ ] Verify current Agent page selectors and real subscription/session on a supported machine (user signs in directly; never collect credentials).
+- [x] Confirm the local Aside CLI works on the free plan and attaches to the real Agent page; identify its composer and model response container from a harmless marker probe.
+- [ ] Verify current Agent send control and real subscription/session on a supported machine (user signs in directly; never collect credentials).
 - [ ] Confirm actual round trip, then install with the checkout pinned and auto-updates disabled.
 
 Initial scope: one active AIGIT room, text-only, only a freshly correlated reply. Never forward existing personal history, unrelated proactive alerts, or automatic approval actions. Google Agent's single ongoing conversation is not room-isolated. No email, calendar, purchases or account actions are auto-approved. Long-running task delivery and notification consolidation are separate work.

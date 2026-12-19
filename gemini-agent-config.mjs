@@ -6,13 +6,14 @@ import { HOME } from './settings.mjs'
 export const GEMINI_AGENT = 'gemini-agent'
 export const GEMINI_AGENT_NAME = 'Gemini Agent'
 export const DEFAULT_AGENT_URL = 'https://gemini.google.com/agent'
-// These are candidate selectors. The live page must pass the probe before the bridge sends anything.
+// The Agent response host was identified on a real signed-in Agent page. Other candidates
+// and send controls still require a live probe; the bridge fails closed on mismatches.
 // They can be replaced locally if Google changes its page. Never use body or generic page-wide selectors.
 export const SELECTORS = Object.freeze({
   composer: 'rich-textarea [contenteditable="true"], textarea[aria-label="Enter a prompt here"], [contenteditable="true"][aria-label="Enter a prompt here"], textarea[placeholder*="커넥터"], [contenteditable="true"][role="textbox"], [contenteditable="true"][data-placeholder*="커넥터"]',
   send: 'button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="Send prompt"], button[aria-label="전송"], button[aria-label="메시지 보내기"], button[aria-label="보내기"]',
-  response: 'model-response, [data-message-role="assistant"], [data-role="assistant"], [data-author-role="assistant"], [data-message-author-role="assistant"], [data-message-role="model"], [data-role="model"]',
-  busy: 'button[aria-label="Stop response"], button[aria-label="Stop generating"], button[aria-label="응답 중지"], button[aria-label="생성 중지"]',
+  response: '[data-model-response-turn-id] [data-inline-copy-host], model-response, [data-message-role="assistant"], [data-role="assistant"], [data-author-role="assistant"], [data-message-author-role="assistant"], [data-message-role="model"], [data-role="model"]',
+  busy: '[data-model-response-turn-id] [data-inline-copy-host][aria-busy="true"], button[aria-label="Stop response"], button[aria-label="Stop generating"], button[aria-label="응답 중지"], button[aria-label="생성 중지"]',
   // Optional extra Agent navigation marker (if the actual page exposes one).
   agentMarker: ''
 })

@@ -12,6 +12,8 @@ const fakeClock = () => { let t=0;return {now:()=>t,delay:async ms=>{t+=ms},time
 
 test('Gemini consumer route only; reject regular chats, foreign origins and credential-bearing URLs',()=>{
   assert.equal(cfg.url,'https://gemini.google.com/agent')
+  assert.match(cfg.selectors.response,/\[data-model-response-turn-id\] \[data-inline-copy-host\]/)
+  assert.match(cfg.selectors.busy,/\[data-inline-copy-host\]\[aria-busy="true"\]/)
   assert.equal(validateAgentUrl('https://gemini.google.com/agent?pli=1\u00a0'),cfg.url)
   for(const u of ['https://gemini.google.com/app','https://gemini.google.com.evil.example/agent','https://evil.example/agent','http://gemini.google.com/agent','https://gemini.google.com/agent?token=abc','https://a:b@gemini.google.com/agent','https://gemini.google.com/agent#token','https://gemini.google.com/agent/other'])assert.throws(()=>validateAgentUrl(u))
   const home=tmp();try{assert.deepEqual(readAgentConfig(home),cfg);writeAgentConfig({url:cfg.url,selectors:{response:'[data-assistant]'}},home);assert.equal(readAgentConfig(home).selectors.response,'[data-assistant]'); assert.equal(fs.statSync(path.join(home,'gemini-agent.json')).mode&0o777,0o600);fs.writeFileSync(path.join(home,'gemini-agent.json'),'{');assert.equal(readAgentConfig(home),null)}finally{fs.rmSync(home,{recursive:true,force:true})}
