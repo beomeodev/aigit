@@ -119,3 +119,13 @@ Pending grouped device/account checks:
 
 - [x] Recurring Aside profile/window error: owner verified CLI supports explicit local host, account and stdin file options. Both bridges now pin local/u0 by default (optional explicit profile), classify parked window/profile disconnect safely, and reattach only during idle health checks to one verified replacement tab. Preserve original pinned tab when duplicate tabs exist; never rebind or resend in-flight turns.
 - [ ] Real device: confirm explicit local/u0 tab list, both live routes and stability over time; isolate cross-bridge interference if it recurs. No automatic repair of a parked or disconnected browser profile.
+
+# CROWN Pickle Slack report inbox (2026-12-19)
+
+- [x] Owner verified Pickle's official Slack connector can read/write and deliver a scheduled report after five minutes; same-user attribution observed in Slack.
+- [x] Bird web guest round trip owner verified; per-publication approval cannot be made persistent according to owner test. Keep manual, no approval bypass.
+- [x] Add opt-in Slack Socket Mode report-only bridge, one private workspace/channel/user binding, explicit report prefix, local queue, persisted deduplication, reconnection/status and owner-only isolated report room.
+- [x] Add manual Slack request publication (no guarantee of Pickle waking up) and bounded explicit history recovery. No automated external actions, user-token access or extra public ports.
+- [x] Tests: envelope validation, private channel, durable queue, actual isolated AIGIT server, mock Telegram delivery, no other agents/guest access, restart deduplication.
+- [ ] Live acceptance: install dedicated Slack app in private test channel, configure locally, subscribe report room in Telegram, send one harmless Pickle report and check real end-to-end delivery. Verify reconnection after Mac sleep/restart. Use native Pickle scheduling; revisit native login failures later.
+- [ ] Next: consolidate role ownership by calendar/mail/report topic and design independent CROWN dashboard with inbox/tasks/approvals, with Telegram/Slack as optional adapters.
