@@ -18,6 +18,14 @@ test('Slack event restricted to workspace, private channel, sender and explicit 
  for(const changed of [{channel:'COTHER01'},{user:'UOTHER01'},{subtype:'message_changed'},{bot_id:'BOTHER01'},{channel_type:'channel'},{text:'CROWN_PICKLE_REQUEST request'},{ts:'1699999999.000000'},{text:PREFIX+'\n'+'x'.repeat(6000)}])assert.equal(normalizeEvent({...payload,event:{...ev,...changed}},c),null)
  assert.equal(normalizeEvent({...payload,team_id:'TOTHER01'},c),null);assert.equal(reportText(PREFIX+'\n  '),null)
 })
+test('Pickle literal newline and optional dollar prefix are accepted, unrelated text remains ignored',()=>{
+ for(const text of [PREFIX+'\nPICKLE_BRIDGE_OK',PREFIX+'\r\nPICKLE_BRIDGE_OK',PREFIX+' PICKLE_BRIDGE_OK',PREFIX+'\\nPICKLE_BRIDGE_OK','$'+PREFIX+'\\nPICKLE_BRIDGE_OK']){
+  assert.equal(reportText(text),'PICKLE_BRIDGE_OK')
+  assert.equal(normalizeEvent({...payload,event:{...ev,text}},c)?.text,text)
+ }
+ for(const text of [PREFIX+'X\nPICKLE_BRIDGE_OK','hello '+PREFIX+'\nPICKLE_BRIDGE_OK','$$'+PREFIX+'\\nPICKLE_BRIDGE_OK',PREFIX+'\\n',PREFIX+'\n'+'x'.repeat(5801)])assert.equal(reportText(text),null)
+ assert.equal(normalizeEvent({...payload,event:{...ev,user:'UOTHER01',text:'$'+PREFIX+'\\nPICKLE_BRIDGE_OK'}},c),null)
+})
 test('Slack verification rejects wrong workspace and public/shared channels; only official WSS URL',async()=>{
  const good=async(method)=>method==='auth.test'?{team_id:c.team,bot_id:'BTEST001',user_id:'UBOT001'}:{channel:{id:c.channel,is_private:true,is_member:true}}
  assert.equal(await verify(c,good),true)
@@ -36,7 +44,7 @@ test('real owner-only AIGIT report room + mocked Telegram; no wake, duplicate af
  const api=async(...a)=>{const r=await request(...a);assert.equal(r.status,200,JSON.stringify(r.j));return r.j}
  try{await start();const init={action:'init',team:c.team,channel:c.channel,user:c.user};assert.equal((await request('POST','pickle-slack',init,plugin)).status,403);room=(await api('POST','pickle-slack',init)).room;assert.equal((await api('POST','pickle-slack',init)).room,room);fs.writeFileSync(path.join(home,'pickle-slack.json'),JSON.stringify({...c,room}),{mode:0o600});
  const config={botId:101,userId:42,chatId:42,offset:1},state={botId:101,userId:42,offset:1,current:null,watch:{},peers:[]},out=[];const telegram=createController({config,state,save(){},pace:async()=>{},api:localApi((url,opts)=>fetch(base+url.split('/api/')[1],opts),path.join(home,'owner.token')),bot:async(_,b)=>out.push(b.text)});await telegram.handle({update_id:1,message:{text:'/use '+room,chat:{id:42,type:'private'},from:{id:42,is_bot:false}}});assert.ok(state.watch[room]===0);
- const e=normalizeEvent(payload,c),b={action:'ingest',room,event:e};assert.equal((await request('POST','pickle-slack',b,plugin)).status,403);assert.equal((await request('POST','pickle-slack',{...b,event:{...e,channel:'COTHER01'}})).status,403);assert.equal((await request('POST','rooms/'+room+'/plugins',{on:true})).status,403);assert.equal((await request('POST','rooms/'+room+'/add',{who:[{machine:'tool',name:'other'}]})).status,403);assert.equal((await request('POST','rooms/'+room+'/tell',{text:'hello'})).status,403);
+ const e=normalizeEvent({...payload,event:{...ev,text:'$'+PREFIX+'\\n테스트 보고 @all'}},c),b={action:'ingest',room,event:e};assert.equal((await request('POST','pickle-slack',b,plugin)).status,403);assert.equal((await request('POST','pickle-slack',{...b,event:{...e,channel:'COTHER01'}})).status,403);assert.equal((await request('POST','rooms/'+room+'/plugins',{on:true})).status,403);assert.equal((await request('POST','rooms/'+room+'/add',{who:[{machine:'tool',name:'other'}]})).status,403);assert.equal((await request('POST','rooms/'+room+'/tell',{text:'hello'})).status,403);
  assert.equal((await api('POST','pickle-slack',b)).duplicate,false);assert.equal((await api('POST','pickle-slack',b)).duplicate,true);const view=await api('GET','rooms/'+room+'?peek=1');assert.equal(view.messages.length,1);assert.equal(view.messages[0].kind,'talk');assert.match(view.messages[0].text,/발신 주체 별도 인증되지 않음/);assert.equal(view.turn,null);await telegram.relay();await telegram.relay();assert.equal(out.filter(x=>x.includes('테스트 보고 @all')).length,1);await stop();await start();assert.equal((await api('POST','pickle-slack',b)).duplicate,true);assert.equal((await api('GET','rooms/'+room+'?peek=1')).messages.length,1);await api('POST','rooms/'+room+'/archive',{on:true});assert.equal((await request('POST','pickle-slack',{...b,event:{...e,ts:'1700000003.000001'}})).status,409);assert.equal((await request('POST','pickle-slack',init)).status,409)
  }finally{await stop();fs.rmSync(home,{recursive:true,force:true})}
 })
