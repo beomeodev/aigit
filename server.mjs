@@ -15,6 +15,8 @@ import { version as appVersion } from './app.mjs'
 import { startWebGuest, webStore, WEB_MUX, PRESETS, guestOf } from './webguest.mjs'
 import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from './pickle-passkey.mjs'
 import { GEMINI_AGENT, GEMINI_AGENT_NAME } from './gemini-agent-config.mjs'
+import { crownCore } from './crown-core.mjs'
+import { readCodexQuota } from './crown-quota.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
@@ -271,6 +273,36 @@ setInterval(() => { try {
 let TSH = { at: 0, host: null }   // Tailscale serve 주소(파일을 1초마다만 읽는다)
 const tsHost = () => { if (Date.now() - TSH.at > 1000) { let h = null; try { h = JSON.parse(fs.readFileSync(path.join(HOME, 'tailscale.json'), 'utf8')).host || null } catch {} TSH = { at: Date.now(), host: h } } return TSH.host || '\u0000' }
 const bad = (m, c = 400) => Object.assign(new Error(m), { c })
+// CROWN keeps its own state and uses only existing, owner-authorized AIGIT room delivery.
+// A guest or plugin may answer its room, but cannot change routing/quota/task state.
+const crown = crownCore({file:path.join(HOME,'crown.json'),rooms,dispatch:{
+  reserve(x, room, task) {
+    if(room) {
+      const r=rooms.get(room)
+      if(!r || !r.ready || !R.isChat(r) || r.archived || r.status==='done' || r.people.length!==1 || r.plugins===true || r.via==='plugin' || r.turn || Object.keys(r.active||{}).length || r.queue?.length) throw bad('독립된 유휴 소유자 대화방만 재사용할 수 있습니다.',409)
+      if(x.machine===GEMINI_AGENT) assertGeminiRoom(r.id)
+      return {room:r,person:r.people[0],fresh:false}
+    }
+    let picked
+    if(x.machine===WEB) {
+      const g=webGuest(x.key)
+      picked={name:toolName(g.name,[]),machine:'tool',harness:g.id,mux:WEB_MUX}
+    } else {
+      if(![PICKLE,MUSE,DOTS,TOOL,GEMINI_AGENT,ORCA].includes(x.machine)) throw bad('지원하지 않는 CROWN 전송 경로입니다.')
+      if(x.machine===GEMINI_AGENT) assertGeminiRoom()
+      picked={name:x.name,machine:x.machine,sessionId:x.sessionId||null,harness:x.harness,mux:x.mux,orca:x.orca||null}
+    }
+    const r=R.newChat({who:[picked]});r.title=task.id;r.plugins=false;r.ready=true
+    return {room:r,person:r.people[0],fresh:true}
+  },
+  post({room:r,fresh},task,text) {
+    // All validation and the persisted dispatch intent precede this synchronous write.
+    R.chatTell(r,text);r.messages.at(-1).crownTask=task.id
+    if(fresh) rooms.set(r.id,r)
+    save(r);bump(r);pushOrca(r)
+  }
+}})
+let crownQuotaBusy=false
 http.createServer(async (q, s) => {
   const send = (j, c = 200) => { if (s.writableEnded) return; s.writeHead(c, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); s.end(JSON.stringify(j)) }
   try {
@@ -286,6 +318,26 @@ http.createServer(async (q, s) => {
     const tok = q.headers['x-agenttalk'], isOwner = same(tok, OWNER), isPlugin = !isOwner && same(tok, PLUG)
     let body = {}
     if (q.method === 'POST') { const bs = []; let n = 0; for await (const d of q) { bs.push(d); n += d.length; if (n > 200000) throw bad('글이 너무 깁니다', 413) } const b = Buffer.concat(bs).toString('utf8'); try { body = JSON.parse(b || '{}') } catch { throw bad('잘못된 요청') } }
+    if (seg[1] === 'crown') {
+      if(!isOwner) throw bad('권한 없음',403)
+      if(seg.length!==2) throw bad('없는 CROWN 동작',404)
+      if(q.method==='GET') return send(u.searchParams.has('id')?crown.show(u.searchParams.get('id')):crown.snapshot(await peerList()))
+      if(q.method!=='POST'||!body||typeof body!=='object'||Array.isArray(body)) throw bad('잘못된 CROWN 요청')
+      switch(body.action) {
+        case 'create': return send(crown.create(body,await peerList()))
+        case 'plan': return send(crown.plan(body.id,await peerList()))
+        case 'dispatch': return send(crown.send(body,await peerList()))
+        case 'quota': return send(crown.quota(body))
+        case 'quota-codex': {
+          if(crownQuotaBusy) throw bad('Codex 한도 조회 중입니다.',409)
+          crownQuotaBusy=true
+          try{return send(crown.codexQuota(await readCodexQuota()))}finally{crownQuotaBusy=false}
+        }
+        case 'review': return send(crown.review(body))
+        case 'cancel': return send(crown.cancel(body.id))
+        default: throw bad('없는 CROWN 동작',404)
+      }
+    }
     if (seg[1] === 'peers' && (isOwner || isPlugin)) return send({ machines: u.searchParams.get('v') === '2' ? await peerList() : await withPickle() })
     if ((seg[1] === MUSE || seg[1] === PICKLE) && seg[2] === 'profile' && isOwner && q.method === 'POST') {
       const pr = profiles(), cur = pr[seg[1]] || {}, name = String(body.name || '').trim().slice(0, 40) || cur.name

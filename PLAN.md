@@ -32,3 +32,13 @@ References: https://support.google.com/gemini/answer/19051148 and https://suppor
 - [x] Isolated Bird/Pickle auth, invited-room isolation, duplicate-request protection, owner-label and CROWN mock round-trip tests.
 - [ ] User-authorized real Bird login and one harmless round trip.
 - [ ] Evaluate optional periodic check, only if supported and needed; no event push claimed.
+
+# CROWN Core P0 (personal fork)
+
+- [x] Owner-only agent registry, distinguish available/waiting/manual/unverified paths, default role preferences.
+- [x] Quota ledger (multi-window, source and freshness, no assumed reset), documented read-only Codex RPC reader and Antigravity local JSON inspection.
+- [x] Deterministic recipient recommendation and explicit owner single-recipient dispatch, optional automatic choice of fresh-known ready target; no automatic retries or switching providers.
+- [x] Durable task IDs, request/participant/result correlation, uncertain state and owner result review; no card or external action approval.
+- [x] Terminal commands and owner-only local API; isolated integration tests and simulated CLI RPC tests.
+- [ ] Real Mac CLI quota responses, actual CROWN-to-agent round trip; verify Antigravity JSON schema before normalizing.
+- [ ] Telegram CROWN commands and natural-language intent mapping, notification consolidation and later approval workflows.

@@ -121,3 +121,7 @@ If [Tailscale](https://tailscale.com/download) is running, use Settings → Tail
 MIT — see [LICENSE](LICENSE).
 
 **Experimental personal fork:** [NAVER Bird web guest](docs/bird-web.md), official in-app browser sign-in, no private APIs.
+
+## CROWN Core (personal fork)
+
+Local owner-only agent registry, usage ledger, task routing and result review. See [CROWN Core](docs/crown-core.md).
