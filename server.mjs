@@ -267,7 +267,15 @@ async function autoUpdate() {
 setTimeout(autoUpdate, 60e3).unref?.(); setInterval(autoUpdate, 6 * 3600e3).unref?.()
 let WG = null   // 웹 손님(화면·MCP). 방이 바뀌면 MCP 이벤트·기다림에 알린다(12-03)
 function bump(r) { for (const w of [...waiters]) if (w.r === r) w.check(); try { WG?.notify(r) } catch (e) { console.error('웹 손님 알림', e.message) } }
-const view = (r) => ({ ...r, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
+// CROWN direct conversation v1: only an idle, isolated, owner-operated 1:1 room.
+function crownDirectTarget(r) {
+  if (!R.isChat(r) || r.archived || r.status !== 'talking' || !r.ready ||
+      r.plugins === true || r.via === 'plugin' || r.pickleSlack || r.crownControllerId || r.crownWorkflowId ||
+      r.people.length !== 1 || r.turn || Object.keys(r.active || {}).length || r.queue?.length) return null
+  const p = r.people[0]
+  return ['toolrun','muse','gemini-agent'].includes(p.machine) && ['joined','invited'].includes(p.state) ? p.id : null
+}
+const view = (r) => ({ ...r, crownDirect: { version: 1, target: crownDirectTarget(r) }, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
 setInterval(() => { try {
   for (const r of rooms.values()) if (r.status !== 'done' && (R.isChat(r) ? R.chatTick(r) : R.tick(r))) { save(r); bump(r); pushOrca(r) }
   for (const m of machines) if (m.ssh) {
@@ -608,6 +616,26 @@ http.createServer(async (q, s) => {
     const act = seg[3]
     if (isOwner && q.method === 'POST' && (['tell','resume','reinvite'].includes(act) || (act === 'archive' && !body.on)) && r.people.some(p => p.machine === GEMINI_AGENT && (['invited','joined'].includes(p.state) || (act === 'reinvite' && p.id === body.pid)))) assertGeminiRoom(r.id)
     if (isPlugin && !p) { if (q.method === 'GET' && !act) return send(plugView(r)); if (!(q.method === 'POST' && act === 'add')) throw bad('권한 없음', 403) }   // 플러그인 열쇠: 읽기와 플러그인 참가자 더하기만
+    // Separate endpoint: old servers cannot silently interpret this as an ordinary tell.
+    if (act === 'crown-direct') {
+      if (!isOwner || q.method !== 'POST' || seg.length !== 4) throw bad('권한 없음', 403)
+      const { requestId, participantId, text } = body || {}
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(requestId || '') ||
+          typeof requestId !== 'string' || typeof participantId !== 'string' || !/^[a-f0-9]{6}$/.test(participantId) ||
+          typeof text !== 'string' || !text.trim() || text !== text.trim() || text.length > R.MAX) throw bad('잘못된 직접 지시')
+      const previous = r.messages.find(m => m.kind === 'owner' && m.crownDirectId === requestId)
+      if (previous) {
+        if (previous.crownDirectTarget !== participantId || previous.text !== text) throw bad('이미 다른 지시에 사용된 요청 ID', 409)
+        return send({ ok: true, requestId, roomId: r.id, participantId, messageN: previous.n })
+      }
+      if (crownDirectTarget(r) !== participantId) throw bad('직접 지시 가능한 유휴 1:1 방이 아닙니다', 409)
+      if (r.people[0].machine === GEMINI_AGENT) assertGeminiRoom(r.id)
+      R.chatTell(r, text)
+      const m = r.messages.at(-1)
+      m.crownDirectId = requestId; m.crownDirectTarget = participantId
+      save(r); bump(r)
+      return send({ ok: true, requestId, roomId: r.id, participantId, messageN: m.n })
+    }
     if (q.method === 'POST' && isOwner && act === 'plugins') { if(r.pickleSlack&&body.on)throw bad('피클 보고 전용 방은 플러그인에 열 수 없습니다.',403); r.plugins = !!body.on; save(r); return send({ ok: true }) }   // 방 주인이 이 방을 플러그인에 열거나 닫음
     if (q.method === 'GET' && !act && isOwner) { if (u.searchParams.get('peek') !== '1' && r.readN !== r.messages.length) { r.readN = r.messages.length; save(r) } return send(view(r)) }   // 방 주인이 방을 열어 보고 있으면 다 읽음(목록 알림 숫자, 12-01)
     if (q.method === 'POST' && isOwner && act === 'rename') { const t = String(body.title || '').trim().slice(0, 200); if (!t) throw bad('이름을 적어 주세요'); r.title = t; save(r); return send({ ok: true }) }
