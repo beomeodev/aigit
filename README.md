@@ -119,3 +119,5 @@ If [Tailscale](https://tailscale.com/download) is running, use Settings → Tail
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+**Experimental personal fork:** [NAVER Bird web guest](docs/bird-web.md), official in-app browser sign-in, no private APIs.

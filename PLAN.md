@@ -24,3 +24,11 @@ References: https://support.google.com/gemini/answer/19051148 and https://suppor
 - [x] Automated mock Bot API and isolated AIGIT/Gemini-seat round-trip test, including duplicate update and privacy guards.
 - [ ] Live BotFather setup and real Telegram-to-AIGIT-to-Gemini round trip on user's Mac mini.
 - [ ] Later: user-authorized attachments/voice, official usage queries, consolidated notification policies and routing.
+
+# NAVER Bird web guest (personal fork)
+
+- [x] Official Bird browser and website sign-in documented; no verified public Bird task API; no automation of NAVER services.
+- [x] Add dedicated Bird web guest preset and localized setup hints.
+- [x] Isolated Bird/Pickle auth, invited-room isolation, duplicate-request protection, owner-label and CROWN mock round-trip tests.
+- [ ] User-authorized real Bird login and one harmless round trip.
+- [ ] Evaluate optional periodic check, only if supported and needed; no event push claimed.
