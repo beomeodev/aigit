@@ -470,7 +470,7 @@ http.createServer(async (q, s) => {
     if (isOwner && q.method === 'POST' && (['tell','resume','reinvite'].includes(act) || (act === 'archive' && !body.on)) && r.people.some(p => p.machine === GEMINI_AGENT && (['invited','joined'].includes(p.state) || (act === 'reinvite' && p.id === body.pid)))) assertGeminiRoom(r.id)
     if (isPlugin && !p) { if (q.method === 'GET' && !act) return send(plugView(r)); if (!(q.method === 'POST' && act === 'add')) throw bad('권한 없음', 403) }   // 플러그인 열쇠: 읽기와 플러그인 참가자 더하기만
     if (q.method === 'POST' && isOwner && act === 'plugins') { r.plugins = !!body.on; save(r); return send({ ok: true }) }   // 방 주인이 이 방을 플러그인에 열거나 닫음
-    if (q.method === 'GET' && !act && isOwner) { if (r.readN !== r.messages.length) { r.readN = r.messages.length; save(r) } return send(view(r)) }   // 방 주인이 방을 열어 보고 있으면 다 읽음(목록 알림 숫자, 12-01)
+    if (q.method === 'GET' && !act && isOwner) { if (u.searchParams.get('peek') !== '1' && r.readN !== r.messages.length) { r.readN = r.messages.length; save(r) } return send(view(r)) }   // 방 주인이 방을 열어 보고 있으면 다 읽음(목록 알림 숫자, 12-01)
     if (q.method === 'POST' && isOwner && act === 'rename') { const t = String(body.title || '').trim().slice(0, 200); if (!t) throw bad('이름을 적어 주세요'); r.title = t; save(r); return send({ ok: true }) }
     if (q.method === 'POST' && isOwner && act === 'resume') {
       const live = (p) => [...waiters].some((w) => w.p === p) || Date.now() - (p.waitAt || 0) < 35000 // 지금 wait로 붙어 있는 사람

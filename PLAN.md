@@ -15,3 +15,12 @@ Goal: add the **consumer Gemini Agent** (the ongoing personal conversation), sep
 Initial scope: one active AIGIT room, text-only, only a freshly correlated reply. Never forward existing personal history, unrelated proactive alerts, or automatic approval actions. Google Agent's single ongoing conversation is not room-isolated. No email, calendar, purchases or account actions are auto-approved. Long-running task delivery and notification consolidation are separate work.
 
 References: https://support.google.com/gemini/answer/19051148 and https://support.google.com/gemini/answer/17209137
+
+# Telegram owner interface (personal fork)
+
+- [x] Existing AIGIT room API transport; separate bridge process; no new public listener.
+- [x] One-time private pairing, exact numeric owner identity, restricted API allowlist, local token/state storage, explicit room subscription.
+- [x] Room/agent selection and creation, owner text/mentions, new messages with sender labels, generic card alerts; no auto-approval or bulk history transfer.
+- [x] Automated mock Bot API and isolated AIGIT/Gemini-seat round-trip test, including duplicate update and privacy guards.
+- [ ] Live BotFather setup and real Telegram-to-AIGIT-to-Gemini round trip on user's Mac mini.
+- [ ] Later: user-authorized attachments/voice, official usage queries, consolidated notification policies and routing.
