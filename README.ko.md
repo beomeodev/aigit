@@ -129,3 +129,5 @@ MIT — [LICENSE](LICENSE) 참고.
 다중 에이전트 협업: [워크플로우 구성 및 실행 규칙](docs/crown-collaboration.md).
 
 CROWN connection diagnostics / 연결 진단: [docs/crown-connections.md](docs/crown-connections.md).
+
+- 피클 Slack 보고함: [공식 Slack 연결과 자동 보고 수집](docs/pickle-slack.md) (개인 포크, 실제 설치 검증 별도)
