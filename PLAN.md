@@ -129,3 +129,5 @@ Pending grouped device/account checks:
 - [x] Tests: envelope validation, private channel, durable queue, actual isolated AIGIT server, mock Telegram delivery, no other agents/guest access, restart deduplication.
 - [ ] Live acceptance: install dedicated Slack app in private test channel, configure locally, subscribe report room in Telegram, send one harmless Pickle report and check real end-to-end delivery. Verify reconnection after Mac sleep/restart. Use native Pickle scheduling; revisit native login failures later.
 - [ ] Next: consolidate role ownership by calendar/mail/report topic and design independent CROWN dashboard with inbox/tasks/approvals, with Telegram/Slack as optional adapters.
+
+- [x] Live Slack Socket Mode online (owner confirmed); actual Pickle posted a literal dollar-prefixed report with escaped newline, previously rejected. Accept anchored marker variants with tests; end-to-end real relay must be retested after updating both bridge and server.
