@@ -47,5 +47,7 @@ export function formatConnections(h) {
   const web=d.web==='configured'?'MCP/웹 손님 초대 가능 (계정 연결 검증 별도)':d.web==='disabled'?'웹 연결 꺼짐':'MCP/웹 손님 미설정'
   const muse=m.state==='ready'?'초대 가능 (응답 검증 별도)':m.state==='unready'?MUSE_PROBLEMS[normalizeMuseProblem(m.problem)]:m.state==='online'?'브리지 신호 있음 (실제 답변 검증 별도)':m.state==='configured'?'프로필 있음, 브리지 신호 없음':'브리지 신호 없음'
   const room=typeof g.room==='string'&&/^[a-f0-9]{8}$/.test(g.room)?' · 기존 방 /use '+g.room:''
-  return ['연결 진단 (실제 답변을 보낸 것은 아님)','Gemini Agent: '+gs+room,'Antigravity: '+agy,'뮤즈: '+muse,'Dots: '+dots+' / '+web].join('\n')
+  const pickle=h?.pickleSlack
+  const pickleLine=pickle?['피클 Slack: '+({online:'보고 수신 대기 중',offline:'브리지 신호 없음',unconfigured:'설정 안 됨',room_unavailable:'보고방 상태 확인 필요',waiting:'연결 확인 중',queue_full:'보류 큐 확인 필요'}[pickle.state]||'상태 확인 필요')+(typeof pickle.room==='string'&&/^[a-f0-9]{8}$/.test(pickle.room)?' · /use '+pickle.room:'')]:[]
+  return ['연결 진단 (실제 답변을 보낸 것은 아님)','Gemini Agent: '+gs+room,'Antigravity: '+agy,'뮤즈: '+muse,'Dots: '+dots+' / '+web,...pickleLine].join('\n')
 }
