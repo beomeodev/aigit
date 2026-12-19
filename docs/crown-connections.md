@@ -1,7 +1,7 @@
 # CROWN connection troubleshooting and acceptance
 
 The Telegram bridge is already paired on the owner's Mac. The owner reported a real
-Codex reply to Telegram, and earlier a real Gemini Agent/AIGIT smoke-test round trip.
+Codex and Antigravity (AGY_OK) replies to Telegram, and earlier a real Gemini Agent/AIGIT smoke-test round trip.
 These are separate from verifying the remaining providers.
 
 ## Apply the personal fork update (Mac only, when all rooms are idle)
@@ -10,9 +10,11 @@ These are separate from verifying the remaining providers.
 cd ~/aigit-gemini
 git pull --ff-only
 AIGIT_PREFIX="$(node --input-type=module -e 'import {settings} from "./settings.mjs"; console.log(settings().servicePrefix || "com.aigit.")')"
-for s in server toolbridge-bridge gemini-agent-bridge telegram-bridge; do
-  launchctl kickstart -k "gui/$(id -u)/${AIGIT_PREFIX}${s}"
-done
+launchctl kickstart -k "gui/$(id -u)/${AIGIT_PREFIX}server"
+launchctl kickstart -k "gui/$(id -u)/${AIGIT_PREFIX}toolbridge-bridge"
+launchctl kickstart -k "gui/$(id -u)/${AIGIT_PREFIX}muse-bridge"
+launchctl kickstart -k "gui/$(id -u)/${AIGIT_PREFIX}gemini-agent-bridge"
+launchctl kickstart -k "gui/$(id -u)/${AIGIT_PREFIX}telegram-bridge"
 node aigit.mjs connections
 ```
 
@@ -33,7 +35,22 @@ Wait briefly for heartbeats before sending `/connections` and `/agents` in Teleg
   the tab may require restarting the bridge (no automatic selection of a different
   account/tab). If needed, run `node gemini-agent-bridge.mjs probe` locally.
   Only one active AIGIT room at a time; reuse the existing room using `/use`.
-- Muse: use the Muse-containing room, then send `@뮤즈 다른 앱을 조회하지 말고 TG_OK만 답해 줘.`
+- Muse: keep one logged-in, normal muse.ai tab open in Aside with no draft.
+  Run `node muse-bridge.mjs status`; the service uses the same one-shot EOF
+  REPL protocol as the Gemini bridge. After tabs have been restored or replaced,
+  restart the Muse bridge (while idle).
+  The old heartbeat only established that its process was alive; readiness
+  now requires an actual usable composer. Use a new Muse-only test room after
+  refreshing /agents and send `@뮤즈 다른 앱을 조회하지 말고 MUSE_OK만 답해 줘.`.
+  Muse uses a separate side chat for each room, not the main personal chat.
+  Do not resend an old pending turn: the bridge intentionally declines
+  pre-restart or stale turns. It accepts uniquely marked completed replies
+  and will not automatically retry uncertain sends.
+  This repair is initially text-only: no attachments, image/widget forwarding,
+  action-button automation, automatic personal-chat reuse, profile updates or
+  unsolicited alerts. The existing selectors and Muse's ability to return the
+  marker must be verified in the actual signed-in browser; automated tests use
+  mocked browsers and an isolated real AIGIT server, not the actual account.
 
 ## Antigravity incoming dispatch
 

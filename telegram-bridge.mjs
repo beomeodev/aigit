@@ -101,7 +101,9 @@ export function localApi(fetcher = fetch, tokenFile = path.join(HOME,'owner.toke
     } catch { throw new Error('AIGIT 연결 또는 응답 확인 실패. 자동 재전송하지 않습니다.') }
     if (!res.ok) {
       // The owner's own local API may return room titles; do not forward arbitrary backend error content.
-      const err = new Error('AIGIT 요청 실패 (HTTP ' + res.status + '). 웹 화면에서 상태를 확인해 주세요.')
+      const hints = {'보관했거나 없는 세션입니다':'초대 목록이 바뀌었습니다. /connections 와 /agents 를 다시 확인하세요.','Gemini Agent는 한 대화방에서만 연결할 수 있습니다. 기존 방에서 내보내거나 닫아 주세요.':'Gemini Agent는 하나의 방에서만 연결됩니다. /connections 에서 기존 방을 확인하세요.'}
+      const hint = [400,409].includes(res.status)&&typeof data?.error==='string'&&Object.hasOwn(hints,data.error)?hints[data.error]:null
+      const err = new Error('AIGIT 요청 실패 (HTTP ' + res.status + '). '+(hint||'웹 화면에서 상태를 확인해 주세요.'))
       err.status = res.status; throw err
     }
     return data

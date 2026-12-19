@@ -14,7 +14,7 @@ import { orcaSend } from './orca-relay.mjs'
 import { version as appVersion } from './app.mjs'
 import { startWebGuest, webStore, WEB_MUX, PRESETS, guestOf } from './webguest.mjs'
 import { startPasskeyLogin, passkeyStatus, cancelPasskeyLogin } from './pickle-passkey.mjs'
-import { normalizeGeminiProblem } from './connection-health.mjs'
+import { normalizeGeminiProblem, normalizeMuseProblem } from './connection-health.mjs'
 import { GEMINI_AGENT, GEMINI_AGENT_NAME } from './gemini-agent-config.mjs'
 import { crownCore } from './crown-core.mjs'
 import { readCodexQuota } from './crown-quota.mjs'
@@ -185,8 +185,8 @@ const desks = new Set(); let deskSeen = 0
 const PICKLE = 'pickle'; let pickleSeen = 0
 const pickleMachine = () => ({ id: PICKLE, label: '피클', error: null, sessions: !pickleSeen && !profiles().pickle ? [] : [{ name: '피클 - ' + (profiles().pickle?.name || '피클'), status: Date.now() - pickleSeen < 35000 ? 'idle' : 'resting', program: true }] })
 // 메타 뮤즈(12-01): 피클과 같은 프로그램 참가자. 뮤즈 다리(muse-bridge.mjs)가 Aside 브라우저의 muse.ai 화면으로 대화한다
-const MUSE = 'muse'; let museSeen = 0
-const museMachine = () => ({ id: MUSE, label: '뮤즈', error: null, sessions: !museSeen && !profiles().muse ? [] : [{ name: '뮤즈 - ' + (profiles().muse?.name || '뮤즈'), status: Date.now() - museSeen < 35000 ? 'idle' : 'resting', program: true }] })
+const MUSE = 'muse'; let museSeen = 0, museReady = null, museProblem = 'checking'
+const museMachine = () => ({ id: MUSE, label: '뮤즈', error: null, sessions: museReady!==true || Date.now()-museSeen>=35000 ? [] : [{ name: '뮤즈 - ' + (profiles().muse?.name || '뮤즈'), status: Date.now() - museSeen < 35000 ? 'idle' : 'resting', program: true }] })
 // 어사이드: Aside 브라우저의 대화(세션)마다 참가자 하나. 어사이드 다리(aside-bridge.mjs)가 세션 목록을 올리고 aside mcp의 exec로 이어서 말한다
 const ASIDE = 'aside'; let asideSeen = 0, asideList = []
 let dotsPending = null   // 설정 패널의 닷츠 연결 진행. 값은 메모리에만
@@ -410,7 +410,7 @@ http.createServer(async (q, s) => {
       return send({
         gemini:{state:!liveGemini?'offline':geminiAgentReady?'ready':'unready',problem:geminiAgentProblem,room:gr.length===1?gr[0].id:null},
         tool:{online:toolOnline,antigravity:toolOnline&&toolList.some(t=>t.tool==='antigravity'&&t.harness==='antigravity')},
-        muse:{state:now-museSeen<35000?'online':profiles().muse?'configured':'offline'},
+        muse:{state:now-museSeen<35000?(museReady===true?'ready':museReady===false?'unready':'online'):profiles().muse?'configured':'offline',problem:museProblem},
         dots:{slack:now-dotsSeen<35000?'online':dotsCfg()?.channel?'configured':'unconfigured',web:!web.on?'disabled':WEBS.guests().some(g=>g.id==='dots')?'configured':'unconfigured'}
       })
     }
@@ -501,8 +501,8 @@ http.createServer(async (q, s) => {
       return send({ seats: [...rooms.values()].filter((r) => r.ready && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === ASIDE && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, name: p.name, sid: p.sessionId, topic: r.title || r.topic, code: `${PORT}.${r.id}.${p.token}` }))) })
     }
     if (seg[1] === MUSE && isOwner) { // 뮤즈 다리: 피클 다리와 같은 자리 목록(카드 답은 아직 없음)
-      museSeen = Date.now()
-      return send({ answers: [], seats: [...rooms.values()].filter((r) => r.ready && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === MUSE && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, name: p.name, topic: r.title || r.topic, goal: r.goal, code: `${PORT}.${r.id}.${p.token}` }))) })
+      museSeen = Date.now(); if(q.method==='POST'){museReady=body.ready===true;museProblem=normalizeMuseProblem(body.problem)}
+      return send({ answers: [], seats: [...rooms.values()].filter((r) => r.ready && !r.archived && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === MUSE && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, name: p.name, topic: r.title || r.topic, goal: r.goal, code: `${PORT}.${r.id}.${p.token}` }))) })
     }
     if (seg[1] === PICKLE && isOwner) { // 피클 다리: 맡을 참가자 목록(초대 코드 포함). 부를 때마다 다리가 살아 있다고 본다
       pickleSeen = Date.now()
@@ -678,7 +678,7 @@ http.createServer(async (q, s) => {
     if (q.method === 'GET' && act === 'wait') {
       p.waitAt = Date.now(); R.isChat(r) ? R.chatJoin(r, p) : R.join(r, p); save(r); bump(r); pushOrca(r)
       let done = false
-      const w = { r, p, check() { if (done) return; if (p.machine === GEMINI_AGENT && !activeGeminiSeat(r,p)) return end({state:'done'}); const x = R.isChat(r) ? R.chatWaitFor(r, p) : R.waitFor(r, p); if (x.state === 'turn' && p.machine === GEMINI_AGENT) x.turnId = `${r.id}:${p.id}:${p.seen || 0}`; if (x.state !== 'wait') end(x) } }
+      const w = { r, p, check() { if (done) return; if (p.machine === GEMINI_AGENT && !activeGeminiSeat(r,p)) return end({state:'done'}); const x = R.isChat(r) ? R.chatWaitFor(r, p) : R.waitFor(r, p); if (x.state === 'turn' && [GEMINI_AGENT,MUSE].includes(p.machine)) { x.turnId = `${r.id}:${p.id}:${p.seen || 0}`; if(p.machine===MUSE) x.firstMessageAt=r.messages.slice(p.seen||0).find(m=>m.kind!=='note'&&m.kind!=='card'&&m.by!==p.id)?.at||null; } if (x.state !== 'wait') end(x) } }
       const end = (x) => { done = true; waiters.delete(w); clearTimeout(t); save(r); send(x) }
       const t = setTimeout(() => end({ state: 'wait' }), 25000); s.on('close', () => { if (!done) { done = true; waiters.delete(w); clearTimeout(t) } })
       waiters.add(w); return w.check()

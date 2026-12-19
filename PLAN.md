@@ -59,7 +59,8 @@ Pending grouped device/account checks:
 - [ ] Pull the latest feature branch, restart AIGIT when idle, check status, confirm the pinned local checkout and disabled upstream auto-update.
 - [ ] Reconfirm Gemini Agent is visible and answer one harmless request after CROWN changes; avoid duplicate live tabs/rooms.
 - [ ] Query Codex via `crown usage refresh codex`; compare windows against official account usage. Inspect Antigravity via `crown usage inspect antigravity`; validate its actual JSON shape before writing an importer. Never send raw account data or secrets to another agent.
-- [ ] Verify CROWN registry shows actual dispatch routes versus connected MCP-only clients. Verify Antigravity's new native headless incoming route with a harmless actual reply; mocked CLI integration passes but real agy credentials and permissions are not yet tested.
+- [x] Owner reported Antigravity real Telegram reply (AGY_OK).
+- [ ] Verify CROWN registry shows actual dispatch routes versus connected MCP-only clients; CLI permission behavior still needs separate verification.
 - [ ] Run a CROWN draft → plan (no send) → explicit dispatch → tagged response → result review; confirm saved state after restart. Try a known-exhausted and unknown-quota case without sending a real extra job.
 - [ ] Select a trusted total controller and register the dedicated CROWN stdio MCP only in its isolated client/profile. Verify plan-mode calls, scoped visibility, permission change/revocation, official Codex refresh, and one harmless delegated dispatch after enabling dispatch mode. Do not register in shared worker CLI profiles.
 - [ ] Collaboration: two real connected agents with fresh quota, harmless parallel/serial workflow, explicit result sharing, independent review, visible status and final owner review. Pause/restart/revoke to verify no new dispatch until reauthorized. Test unknown quota and blocked workflow without executing extra jobs.
@@ -109,3 +110,9 @@ Pending grouped device/account checks:
 - [x] Add read-only Tailscale web-check and fail-closed protection of occupied HTTPS 443/8443 routes for Dots/Bird/Pickle web guest setup. No automatic public exposure.
 - [x] Record exact Mac update and remaining live steps in docs/crown-connections.md.
 - [ ] Real device retest after pull/restart: verify Antigravity invitation and reply (documented CLI flags and permissions on installed version), Gemini readiness reason, Muse selected-room reply, Dots authorized MCP OAuth and guest isolation. No permissions or paid credit changes on actual accounts without explicit owner action.
+
+# Muse / Gemini reconnect follow-up
+
+- [x] Owner reported restored Aside tabs changed Gemini's pinned target; refresh by restarting the Gemini bridge with exactly one logged-in Agent tab. Distinguish stale peer HTTP 400 from the existing-room HTTP 409.
+- [x] Repair Muse long-lived REPL compatibility via one-shot EOF calls, strict existing-tab pinning, readiness checks, room-specific side threads and no automatic replay. Mock browser and isolated real server tests. Text only for this phase; attachments, cards, automatic actions and unsolicited notifications not enabled.
+- [ ] Owner-side: pull/restart when idle, verify current Muse DOM and one harmless MUSE_OK round trip in a fresh room, and Gemini invitation/reply after restart. No real account test performed by the development environment.
