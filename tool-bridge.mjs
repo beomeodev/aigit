@@ -9,6 +9,7 @@ import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { HOME, ownerName } from './settings.mjs'
 import { runAntigravity } from './antigravity-headless.mjs'
+import { subscriptionEnv, codexSubscriptionConfig, verifySubscription } from './subscription-guard.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
 const LOCK = path.join(HOME, 'tool-bridge.pid'), LOG = path.join(HOME, 'tool-bridge.log')
@@ -32,8 +33,8 @@ function which(cmd) {
   return null
 }
 // 도구별 비대화 실행: 프롬프트를 주고 답 글만 돌려준다. 임시 폴더에서 돈다(코덱스 git 검사 회피). 환경값은 그대로 물려받는다.
-const run1 = (bin, args, { input, ms = CALL_MS, cwd } = {}) => new Promise((ok) => {
-  let c; try { c = spawn(WIN && /\.(cmd|bat)$/i.test(bin) ? `"${bin}" ${args.map((a) => `"${String(a).replace(/"/g, '""')}"`).join(' ')}` : bin, WIN && /\.(cmd|bat)$/i.test(bin) ? [] : args, { cwd: cwd || os.tmpdir(), stdio: ['pipe', 'pipe', 'pipe'], shell: WIN && /\.(cmd|bat)$/i.test(bin), windowsHide: true }) } catch (e) { return ok({ err: e.message }) }
+const run1 = (bin, args, { input, ms = CALL_MS, cwd, env } = {}) => new Promise((ok) => {
+  let c; try { c = spawn(WIN && /\.(cmd|bat)$/i.test(bin) ? `"${bin}" ${args.map((a) => `"${String(a).replace(/"/g, '""')}"`).join(' ')}` : bin, WIN && /\.(cmd|bat)$/i.test(bin) ? [] : args, { cwd: cwd || os.tmpdir(), env, stdio: ['pipe', 'pipe', 'pipe'], shell: WIN && /\.(cmd|bat)$/i.test(bin), windowsHide: true }) } catch (e) { return ok({ err: e.message }) }
   let out = '', err = ''; const t = setTimeout(() => { try { c.kill() } catch {}; ok({ out, err: err + ' 시간 초과', timeout: true }) }, ms)
   if (input != null) { try { c.stdin.write(input); c.stdin.end() } catch {} } else try { c.stdin.end() } catch {}
   c.stdout.on('data', (d) => (out += d)); c.stderr.on('data', (d) => (err += d))
@@ -41,7 +42,14 @@ const run1 = (bin, args, { input, ms = CALL_MS, cwd } = {}) => new Promise((ok) 
 })
 const TOOLS = {
   claude: { label: 'Claude Code', bin: 'claude', harness: 'claude', run: async (bin, prompt) => { const r = await run1(bin, ['-p', prompt]); return r.timeout ? { error: '시간 초과' } : { text: (r.out || '').trim() } } },
-  codex: { label: 'Codex', bin: 'codex', harness: 'codex', run: async (bin, prompt) => { const f = path.join(os.tmpdir(), 'codex-' + crypto.randomUUID() + '.txt'); const r = await run1(bin, ['exec', '--skip-git-repo-check', '-o', f, prompt]); let text = ''; try { text = fs.readFileSync(f, 'utf8').trim() } catch {} finally { try { fs.unlinkSync(f) } catch {} } return r.timeout ? { error: '시간 초과' } : { text: text || (r.out || '').trim() } } },
+  codex: { label: 'Codex', bin: 'codex', harness: 'codex', run: async (bin, prompt) => {
+    const env=subscriptionEnv()
+    try { await verifySubscription('codex',bin,env) } catch(e) { return {error:e.message} }
+    const f=path.join(os.tmpdir(),'codex-'+crypto.randomUUID()+'.txt')
+    const r=await run1(bin,[...codexSubscriptionConfig(),'exec','--skip-git-repo-check','-o',f,prompt],{env})
+    let text='';try{text=fs.readFileSync(f,'utf8').trim()}catch{}finally{try{fs.unlinkSync(f)}catch{}}
+    return r.timeout?{error:'시간 초과'}:r.code!==0?{error:'Codex 실행 실패 (자동 재실행하지 않음)'}:{text:text||(r.out||'').trim()}
+  } },
   antigravity: { label: 'Antigravity', bin: 'agy', harness: 'antigravity', run: runAntigravity },
   gemini: { label: 'Gemini CLI', bin: 'gemini', harness: 'gemini', run: async (bin, prompt) => { const r = await run1(bin, ['-p', prompt]); return r.timeout ? { error: '시간 초과' } : { text: (r.out || '').trim() } } },
 }
@@ -108,6 +116,11 @@ async function run() {
 const cmd = process.argv[2]
 if (process.argv[1] && process.argv[1].endsWith('tool-bridge.mjs')) {
   if (cmd === 'run') run().catch((e) => { log('멈춤', e.message); process.exit(1) })
+  else if (cmd === 'subscription-check') {
+    const provider=process.argv[3], bin=available().find(a=>a.tool===provider)?.bin
+    if(!bin||!['codex','antigravity'].includes(provider)){console.error('지원되는 CLI를 찾지 못했습니다.');process.exitCode=1}
+    else verifySubscription(provider,bin).then(w=>console.log(JSON.stringify({provider,verified:true,windows:w},null,2)),e=>{console.error(e.message);process.exitCode=1})
+  }
   else if (cmd === 'status') console.log('돌릴 수 있는 도구:', available().map((a) => a.name).join(', ') || '없음')
   else console.log('사용법: node tool-bridge.mjs run | status')
 }

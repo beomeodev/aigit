@@ -116,3 +116,28 @@ No public connection has been enabled by this code update. Real sign-in, consent
 public HTTPS choice, and a harmless device/account round trip remain owner-side steps.
 
 Aside raw diagnostics are not relayed to Telegram. A parked window / disconnected profile is an Aside-side prerequisite; explicit target flags and safe reattachment cannot repair that browser state automatically. The installed CLI has been confirmed by the owner to support these flags; actual long-running two-bridge operation and possible interference remain to be tested.
+
+## F41: subscription-only headless CLI guard
+
+After updating the checkout, run the read-only checks from the repository root:
+
+```sh
+node tool-bridge.mjs subscription-check codex
+node tool-bridge.mjs subscription-check antigravity
+```
+
+A successful check shows verified quota windows, not a model reply. A blocked check
+does not launch a model or retry. Codex requires explicit included-usage permission,
+an authenticated personal ChatGPT subscription and explicit zero paid/unlimited
+credit eligibility in the reported buckets. Older or incomplete RPC responses
+are deliberately rejected. In ChatGPT usage/billing, confirm auto-recharge is off
+and no paid credits can be used before testing actual replies. There is no
+documented per-turn Codex no-credit flag equivalent to Antigravity's
+`useG1Credits:false`; a positive preflight alone does not guarantee the account
+cannot change or be exhausted mid-turn elsewhere.
+
+Antigravity requires Google OAuth and the four observed weekly/five-hour rows,
+and explicitly disables additional AI credits in each headless turn. Unknown
+formats and zero allowance block before model dispatch. No global account settings
+are modified. These checks apply to the AIGIT headless tool bridge, not manual
+or third-party invocations. Other CLI providers are unchanged.

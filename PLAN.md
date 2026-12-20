@@ -131,3 +131,14 @@ Pending grouped device/account checks:
 - [ ] Next: consolidate role ownership by calendar/mail/report topic and design independent CROWN dashboard with inbox/tasks/approvals, with Telegram/Slack as optional adapters.
 
 - [x] Live Slack Socket Mode online (owner confirmed); actual Pickle posted a literal dollar-prefixed report with escaped newline, previously rejected. Accept anchored marker variants with tests; end-to-end real relay must be retested after updating both bridge and server.
+
+# F41 — subscription-only CLI execution (CROWN)
+
+- [x] Guard AIGIT's native Codex and Antigravity reply paths immediately before every model call, including queued turns. Use the same restricted environment during probes and execution; do not pass API keys or provider-routing environment overrides.
+- [x] Codex: pin official ChatGPT authentication and OpenAI provider, verify login, personal account via read-only RPC, explicit included-usage allowance, all quota windows, and explicit absence of paid/unlimited credits. Missing fields or different account types block execution; no purchases, login changes, reset or retry.
+- [x] Antigravity: require Google OAuth and all four quota rows observed on owner's installed CLI. Keep per-call `useG1Credits:false`; block unknown formats or exhausted windows.
+- [x] Read-only local `node tool-bridge.mjs subscription-check codex` and `node tool-bridge.mjs subscription-check antigravity`. Mock subprocess and regression tests.
+- [ ] Owner live check: verify Codex credits and auto top-up disabled in account usage/billing; run both no-turn checks after update, then one explicit harmless reply per provider only if checks pass. If Codex reports unknown credit details, inspect the actual sanitized protocol shape before considering any policy change.
+- [ ] Extend quota UI with verified observations and distinguish authenticated, blocked, exhausted and unverified routes, without reading account secrets or treating old percentages as live.
+
+Scope: AIGIT headless tool bridge only. External/manual CLI invocations, Orca sessions, and other providers are not guarded by this change. Account-level billing switches and concurrent provider usage are outside this process's control.

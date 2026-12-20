@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {spawn} from 'node:child_process'
+import {subscriptionEnv,verifySubscription} from './subscription-guard.mjs'
 
 const DENY = ['read_file','write_file','read_url','execute_url','command','unsandboxed','mcp'].map(x=>x+'(*)')
 const LIMIT = 1024*1024
@@ -30,12 +31,14 @@ export function antigravityResult({code,out='',err='',timeout=false,overflow=fal
 }
 export async function runAntigravity(bin,prompt,{timeoutMs=200000}={}) {
   if(!path.isAbsolute(bin)||/\.(cmd|bat)$/i.test(bin))return {error:'네이티브 agy 실행 파일 필요'}
+  const env=subscriptionEnv()
+  try{await verifySubscription('antigravity',bin,env)}catch(e){return {error:e.message}}
   let cwd
   try{
     cwd=fs.mkdtempSync(path.join(os.tmpdir(),'aigit-agy-'))
     const result=await new Promise(resolve=>{
       let child
-      try{child=spawn(bin,antigravityArgs(prompt),{cwd,stdio:['ignore','pipe','pipe'],shell:false,windowsHide:true})}catch{return resolve({code:-1})}
+      try{child=spawn(bin,antigravityArgs(prompt),{cwd,env,stdio:['ignore','pipe','pipe'],shell:false,windowsHide:true})}catch{return resolve({code:-1})}
       let out='',err='',bytes=0,timeout=false,overflow=false
       const stop=()=>{try{child.kill('SIGKILL')}catch{}}
       const timer=setTimeout(()=>{timeout=true;stop()},timeoutMs)
