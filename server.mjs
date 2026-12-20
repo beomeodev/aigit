@@ -275,6 +275,17 @@ function crownDirectTarget(r) {
   const p = r.people[0]
   return ['toolrun','muse','gemini-agent'].includes(p.machine) && ['joined','invited'].includes(p.state) ? p.id : null
 }
+// Only native turn-taking bridges in an isolated group. Web/MCP guests are not awakened by CROWN groups.
+function crownGroupTargets(r) {
+  if(!R.isChat(r)||r.archived||r.status!=='talking'||!r.ready||r.plugins===true||r.via==='plugin'||r.pickleSlack||r.crownControllerId||r.crownWorkflowId||r.people.length<2||r.turn||Object.keys(r.active||{}).length||r.queue?.length||
+     r.people.some(p=>!['toolrun',MUSE,GEMINI_AGENT].includes(p.machine)))return []
+  const now=Date.now()
+  return r.people.filter(p=>['joined','invited'].includes(p.state)&&(
+    p.machine===TOOL ? now-toolSeen<60000&&toolList.some(t=>t.name===p.name&&t.harness===p.harness) :
+    p.machine===MUSE ? museReady===true&&now-museSeen<35000 :
+    p.machine===GEMINI_AGENT ? geminiAgentReady&&now-geminiAgentSeen<35000&&activeGeminiSeat(r,p):false
+  )).map(p=>p.id).sort()
+}
 // Track only unambiguous, isolated direct turns. Unrelated messages never prove completion.
 function directTurn(r, p) {
   if (!p || r.people.length !== 1 || !R.isChat(r)) return null
@@ -286,7 +297,7 @@ function directObserved(r,p) {
   const m = directTurn(r,p)
   return m && p.seen < m.n && p.given >= m.n && m.crownDirectOutcome.state === 'awaiting_reply' ? m : null
 }
-const view = (r) => ({ ...r, crownDirect: { version: 1, tracking: 1, target: crownDirectTarget(r) }, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
+const view = (r) => ({ ...r, crownDirect: { version: 1, tracking: 1, target: crownDirectTarget(r) }, crownGroup: {version:1,targets:crownGroupTargets(r)}, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
 setInterval(() => { try {
   for (const r of rooms.values()) if (r.status !== 'done') {
     const p = r.people.length === 1 ? r.people[0] : null
@@ -635,13 +646,35 @@ http.createServer(async (q, s) => {
     if (isOwner && q.method === 'POST' && (['tell','resume','reinvite'].includes(act) || (act === 'archive' && !body.on)) && r.people.some(p => p.machine === GEMINI_AGENT && (['invited','joined'].includes(p.state) || (act === 'reinvite' && p.id === body.pid)))) assertGeminiRoom(r.id)
     if (isPlugin && !p) { if (q.method === 'GET' && !act) return send(plugView(r)); if (!(q.method === 'POST' && act === 'add')) throw bad('권한 없음', 403) }   // 플러그인 열쇠: 읽기와 플러그인 참가자 더하기만
     // Separate endpoint: old servers cannot silently interpret this as an ordinary tell.
+    if(act==='crown-group'){
+      if(!isOwner||q.method!=='POST'||seg.length!==4)throw bad('권한 없음',403)
+      const {requestId,targets,selection,intent,text}=body||{}
+      if(typeof requestId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(requestId)||
+         !Array.isArray(targets)||targets.length<1||targets.length>10||new Set(targets).size!==targets.length||targets.some(id=>typeof id!=='string'||!/^[a-f0-9]{6}$/.test(id))||
+         !['all','selected'].includes(selection)||!['opinion','direct'].includes(intent)||(selection==='all'&&intent!=='opinion')||(selection==='selected'&&targets.length!==1)||
+         typeof text!=='string'||!text.trim()||text!==text.trim()||text.length>R.MAX)throw bad('잘못된 그룹 요청')
+      const ids=[...targets].sort(),same=xs=>JSON.stringify(xs)===JSON.stringify(ids)
+      const previous=r.messages.find(m=>m.kind==='owner'&&(m.crownGroup?.requestId===requestId||m.crownDirectId===requestId))
+      if(previous){
+        const g=previous.crownGroup
+        if(!g||!same(g.targets)||g.selection!==selection||g.intent!==intent||previous.text!==text)throw bad('요청 ID 충돌',409)
+        return send({ok:true,requestId,roomId:r.id,targets:ids,messageN:previous.n})
+      }
+      const eligible=crownGroupTargets(r)
+      if(!ids.every(id=>eligible.includes(id))||(selection==='all'&&!same(eligible)))throw bad('그룹 대상 또는 연결 상태 변경',409)
+      R.chatTellTargets(r,text,{requestId,targets:ids,selection,intent})
+      const m=r.messages.at(-1);save(r);bump(r)
+      return send({ok:true,requestId,roomId:r.id,targets:ids,messageN:m.n})
+    }
+    // Do not allow an invitation or plugin enable to expose an in-flight isolated group turn.
+    if(q.method==='POST'&&['add','plugins','resume','reinvite'].includes(act)&&r.messages.findLast(m=>m.kind==='owner')?.crownGroup&&(r.turn||Object.keys(r.active||{}).length||r.queue?.length))throw bad('CROWN 그룹 응답 진행 중',409)
     if (act === 'crown-direct') {
       if (!isOwner || q.method !== 'POST' || seg.length !== 4) throw bad('권한 없음', 403)
       const { requestId, participantId, text } = body || {}
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(requestId || '') ||
           typeof requestId !== 'string' || typeof participantId !== 'string' || !/^[a-f0-9]{6}$/.test(participantId) ||
           typeof text !== 'string' || !text.trim() || text !== text.trim() || text.length > R.MAX) throw bad('잘못된 직접 지시')
-      const previous = r.messages.find(m => m.kind === 'owner' && m.crownDirectId === requestId)
+      const previous = r.messages.find(m => m.kind === 'owner' && (m.crownDirectId === requestId||m.crownGroup?.requestId===requestId))
       if (previous) {
         if (previous.crownDirectTarget !== participantId || previous.text !== text) throw bad('이미 다른 지시에 사용된 요청 ID', 409)
         return send({ ok: true, requestId, roomId: r.id, participantId, messageN: previous.n })
