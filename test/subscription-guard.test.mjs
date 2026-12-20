@@ -71,3 +71,13 @@ test('agy ignores only the observed nonfatal keyring fallback on stderr; unknown
     else await assert.rejects(p)
   }
 })
+
+test('agy non-interactive TSV output (observed on Mac) handles UTC timestamps and blank resets',()=>{
+  const tsv='Gemini Models\tWeekly Limit Remaining\t100%\t2026-12-26T09:13:02Z\nGemini Models\tFive Hour Limit Remaining\t100%\t2026-12-20T16:02:11Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\n'
+  const actual=antigravityWindows(tsv,123)
+  assert.deepEqual(actual.map(w=>w.remaining),[100,100,100,100])
+  assert.deepEqual(actual.map(w=>w.resetAt),[Date.parse('2026-12-26T09:13:02Z'),Date.parse('2026-12-20T16:02:11Z'),null,null])
+  assert.ok(actual.every(w=>w.observedAt===123&&w.source==='agy-usage'))
+  assert.throws(()=>antigravityWindows(tsv.replace('2026-12-26T09:13:02Z','invalid')))
+  assert.throws(()=>antigravityWindows(tsv.replace('100%','101%')))
+})

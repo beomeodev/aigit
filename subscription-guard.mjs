@@ -29,15 +29,20 @@ function probe(bin,args,env,{agy=false}={}) {
     resolve((stdout+'\n'+stderr).trim())
   }))
 }
-export function antigravityWindows(output) {
+export function antigravityWindows(output,observedAt=Date.now()) {
   const lines=output.trim().split(/\r?\n/)
-  if(lines.shift()?.trim()!=='Quota:')throw Error('Antigravity 한도 형식 미확인')
+  const human=lines[0]?.trim()==='Quota:'
+  if(human)lines.shift()
   const expected=new Set(['Gemini Models|Weekly','Gemini Models|Five Hour','Claude and GPT models|Weekly','Claude and GPT models|Five Hour'])
   const windows=[]
   for(const line of lines.filter(l=>l.trim())) {
-    const m=line.trim().match(/^(Gemini Models|Claude and GPT models)\s+(Weekly|Five Hour) Limit Remaining\s+(\d{1,3}(?:\.\d+)?)%\s*(?:(\d{4}-\d{2}-\d{2} \d{2}:\d{2} [A-Z]{2,6}))?$/)
+    const m=human
+      ? line.trim().match(/^(Gemini Models|Claude and GPT models)\s+(Weekly|Five Hour) Limit Remaining\s+(\d{1,3}(?:\.\d+)?)%\s*(?:(\d{4}-\d{2}-\d{2} \d{2}:\d{2} KST))?$/)
+      : line.match(/^(Gemini Models|Claude and GPT models)\t(Weekly|Five Hour) Limit Remaining\t(\d{1,3}(?:\.\d+)?)%(?:\t(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)?)?$/)
     if(!m||!expected.delete(m[1]+'|'+m[2])||Number(m[3])>100)throw Error('Antigravity 한도 형식 미확인')
-    windows.push({label:m[1]+' / '+m[2],remaining:Number(m[3])})
+    const resetAt=m[4]?Date.parse(human?m[4].replace(' ','T').replace(' KST',':00+09:00'):m[4]):null
+    if(resetAt!==null&&!Number.isSafeInteger(resetAt))throw Error('Antigravity 한도 초기화 시각 미확인')
+    windows.push({label:m[1]+' / '+m[2],remaining:Number(m[3]),resetAt,observedAt,source:'agy-usage',denied:Number(m[3])===0})
   }
   if(expected.size)throw Error('Antigravity 한도 일부 미확인')
   return windows
