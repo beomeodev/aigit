@@ -66,6 +66,10 @@ test('isolated actual AIGIT server + tool bridge + fake agy CLI: discovery, invi
   }
   try{
     launch('server.mjs');await eventually(()=>api('GET','hello'))
+    const verified=await api('POST','crown',{action:'subscription-antigravity'})
+    assert.equal(verified.subscription.state,'verified')
+    assert.equal(verified.quota.remaining,100)
+    assert.equal((await api('GET','crown-usage')).agents.find(a=>a.id==='antigravity').subscription.state,'verified')
     launch('tool-bridge.mjs',['run'])
     const agy=await eventually(async()=> (await api('GET','peers?v=2')).machines.flatMap(m=>m.sessions).find(s=>s.key==='tool:antigravity'))
     assert.equal(agy.harness,'antigravity');assert.equal(agy.machine,'toolrun')

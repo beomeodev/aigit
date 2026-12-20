@@ -57,6 +57,7 @@ test('isolated AIGIT + CROWN: owner task routed to real room, response verified,
   const req=async(method,ep,body,token=owner)=>{const r=await fetch(base+ep,{method,headers:{'x-agenttalk':token,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});const j=await r.json();return{status:r.status,j}}
   const api=async(...a)=>{const r=await req(...a);assert.equal(r.status,200,JSON.stringify(r.j));return r.j}
   assert.equal((await req('GET','crown',undefined,plugin)).status,403);assert.equal((await req('POST','crown',{action:'quota',pool:'gemini-agent',label:'daily',remaining:100},'fake')).status,403)
+  assert.equal((await req('POST','crown',{action:'subscription-antigravity'},plugin)).status,403)
   await api('POST','gemini-agent',{ready:true});const draft=await api('POST','crown',{action:'create',category:'research',text:'return harmless TEST_OK only'});assert.equal((await api('GET','rooms')).rooms.length,0)
   const target=draft.recommendations.find(x=>x.provider==='gemini-agent').target;const d=await api('POST','crown',{action:'dispatch',id:draft.id,target,allowUnknown:true});assert.equal(d.state,'awaiting-reply');const room=d.target.room,seat=(await api('POST','gemini-agent',{ready:true})).seats.find(s=>s.room===room),tok=seat.code.split('.')[2]
   assert.equal((await req('POST','crown',{action:'review',id:draft.id,verdict:'accept'},tok)).status,403);assert.equal((await req('GET','rooms/'+room,undefined,plugin)).status,403)
@@ -69,4 +70,15 @@ test('auto dispatch selects exactly one verified ready endpoint, rejects unknown
 
 test('Antigravity inspect invokes only published read command; JSON is not converted into a fabricated quota',async t=>{
   const d=fs.mkdtempSync(path.join(os.tmpdir(),'crown-agy-'));t.after(()=>fs.rmSync(d,{recursive:true,force:true}));const f=path.join(d,'agy');fs.writeFileSync(f,'#!/usr/bin/env node\nif(process.argv.slice(2).join(" ")!=="usage --json")process.exit(1);console.log(JSON.stringify({fixture:true,undocumentedShape:42}))\n',{mode:0o700});assert.deepEqual(await inspectAntigravity({bin:f}),{fixture:true,undocumentedShape:42})
+})
+test('F41 subscription observations are separate from manual quota, persist and fail closed',t=>{
+ const {c,now,opts,advance}=fixture(t)
+ const windows=['Gemini Models / Weekly','Gemini Models / Five Hour','Claude and GPT models / Weekly','Claude and GPT models / Five Hour'].map(label=>({label,remaining:100,observedAt:now(),resetAt:null,source:'agy-usage',denied:false}))
+ assert.equal(c.subscriptionQuota('antigravity',windows).subscription.state,'verified')
+ assert.equal(crownCore(opts).usage().find(a=>a.id==='antigravity').quota.remaining,100)
+ advance(31*60000)
+ assert.equal(c.usage().find(a=>a.id==='antigravity').subscription.state,'stale')
+ assert.equal(c.subscriptionQuota('antigravity',null).subscription.state,'blocked')
+ assert.equal(c.usage().find(a=>a.id==='antigravity').quota.remaining,null)
+ assert.throws(()=>c.subscriptionQuota('antigravity',[{...windows[0],source:'manual'}]))
 })

@@ -18,6 +18,8 @@ import { normalizeGeminiProblem, normalizeMuseProblem } from './connection-healt
 import { GEMINI_AGENT, GEMINI_AGENT_NAME } from './gemini-agent-config.mjs'
 import { crownCore } from './crown-core.mjs'
 import { readCodexQuota } from './crown-quota.mjs'
+import { verifySubscription } from './subscription-guard.mjs'
+import { available as availableTools } from './tool-bridge.mjs'
 import { authenticateController, readController } from './crown-controller-auth.mjs'
 import { collaborationEngine, controllerGrant, grantMatches } from './crown-collaboration.mjs'
 import { validateController } from './crown-controller-tools.mjs'
@@ -435,6 +437,19 @@ http.createServer(async (q, s) => {
         case 'plan': return send(crown.plan(body.id,await peerList()))
         case 'dispatch': return send(crown.send(body,await peerList()))
         case 'quota': return send(crown.quota(body))
+        case 'subscription-codex':
+        case 'subscription-antigravity': {
+          if(q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1'||Object.keys(body).length!==1)throw bad('권한 없음',403)
+          if(crownQuotaBusy)throw bad('한도 조회 중입니다.',409)
+          crownQuotaBusy=true
+          const provider=body.action.slice('subscription-'.length)
+          try{
+            const bin=availableTools().find(t=>t.tool===provider)?.bin
+            let windows=null
+            try{if(bin)windows=await verifySubscription(provider,bin,undefined,{observe:true})}catch{}
+            return send(crown.subscriptionQuota(provider,windows))
+          }finally{crownQuotaBusy=false}
+        }
         case 'quota-codex': {
           if(crownQuotaBusy) throw bad('Codex 한도 조회 중입니다.',409)
           crownQuotaBusy=true
