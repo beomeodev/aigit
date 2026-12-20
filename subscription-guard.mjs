@@ -16,9 +16,16 @@ export const codexSubscriptionConfig = () => [
   '-c','openai_base_url="https://api.openai.com/v1"',
 ]
 const native = bin => path.isAbsolute(bin)&&! /\.(?:cmd|bat)$/i.test(bin)
-function probe(bin,args,env) {
+// agy logs a known nonfatal keyring-to-file fallback to stderr, including in launchd.
+const agyKeyringFallback=/^W\d{4} \d{2}:\d{2}:\d{2}(?:\.\d+)?\s+\d+\s+composite_token_storage\.go:\d+\] Failed to load stored token from keyring, falling back to file: exit status \d+$/
+function probe(bin,args,env,{agy=false}={}) {
   return new Promise((resolve,reject)=>execFile(bin,args,{env,cwd:os.tmpdir(),timeout:20000,maxBuffer:128*1024,windowsHide:true,encoding:'utf8'},(err,stdout,stderr)=>{
     if(err)return reject(Error('구독 인증/한도 조회 실패 (실행 차단)'))
+    if(agy){
+      // Never treat stderr as an authentication success or suppress unknown diagnostics.
+      if(stderr.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).some(l=>!agyKeyringFallback.test(l)))return reject(Error('Antigravity 인증/한도 조회 경고 미확인 (실행 차단)'))
+      return resolve(stdout.trim())
+    }
     resolve((stdout+'\n'+stderr).trim())
   }))
 }
@@ -44,9 +51,9 @@ export async function verifySubscription(provider,bin,env=subscriptionEnv()) {
     return readCodexQuota({bin,env,config,subscriptionOnly:true})
   }
   if(provider==='antigravity') {
-    const login=await probe(bin,['login','--status'],env)
+    const login=await probe(bin,['login','--status'],env,{agy:true})
     if(!/^Signed in as [^\s()]+ \(Google OAuth\)\.$/.test(login))throw Error('Antigravity Google OAuth 인증 미확인')
-    const windows=antigravityWindows(await probe(bin,['usage'],env))
+    const windows=antigravityWindows(await probe(bin,['usage'],env,{agy:true}))
     if(windows.some(w=>w.remaining<=0))throw Error('Antigravity 구독 한도 소진')
     return windows
   }

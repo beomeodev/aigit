@@ -61,3 +61,13 @@ test('Codex real subprocess probe rejects API account and exhausted quota', {ski
     else await assert.rejects(p)
   }
 })
+
+test('agy ignores only the observed nonfatal keyring fallback on stderr; unknown warnings block', {skip:process.platform==='win32'},async t=>{
+  const warning='W1220 19:59:12.500073       1 composite_token_storage.go:905] Failed to load stored token from keyring, falling back to file: exit status 36'
+  for(const [diagnostic,allowed] of [[warning,true],['authentication invalid',false],[warning+'\nAPI key mode',false]]){
+    const {bin}=fake(t,`const a=process.argv.slice(2);console.error(${JSON.stringify(diagnostic)});if(a[0]==='login')console.log('Signed in as fixture@example.com (Google OAuth).');else if(a[0]==='usage')console.log(${JSON.stringify(quota)});else process.exit(1)`)
+    const p=verifySubscription('antigravity',bin)
+    if(allowed)assert.equal((await p).length,4)
+    else await assert.rejects(p)
+  }
+})
