@@ -81,3 +81,10 @@ test('agy non-interactive TSV output (observed on Mac) handles UTC timestamps an
   assert.throws(()=>antigravityWindows(tsv.replace('2026-12-26T09:13:02Z','invalid')))
   assert.throws(()=>antigravityWindows(tsv.replace('100%','101%')))
 })
+test('subscription diagnostics are fixed safe codes, not raw account or CLI data',async()=>{
+ const {subscriptionFailureReason}=await import('../subscription-guard.mjs');
+ assert.equal(subscriptionFailureReason(Error('Codex 추가 크레딧 없음 미확인')),'paid_credits_unconfirmed');
+ assert.equal(subscriptionFailureReason(Error('Codex 기본 제공량 사용 가능 여부 미확인 또는 소진')),'included_usage_unconfirmed');
+ assert.equal(subscriptionFailureReason(Error('private user@example.com token')),'probe_failed');
+ assert.equal(subscriptionFailureReason(null,false),'cli_missing');
+});

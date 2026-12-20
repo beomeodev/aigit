@@ -64,3 +64,18 @@ export async function verifySubscription(provider,bin,env=subscriptionEnv(),{obs
   }
   throw Error('구독 인증 미지원')
 }
+
+// Fixed diagnostic codes only: never propagate login text, email, paths, or RPC data.
+export function subscriptionFailureReason(error,hasCli=true){
+  if(!hasCli)return 'cli_missing'
+  const m=typeof error?.message==='string'?error.message:''
+  if(/추가 크레딧/.test(m))return 'paid_credits_unconfirmed'
+  if(/기본 제공량/.test(m))return 'included_usage_unconfirmed'
+  if(/한도 소진/.test(m))return 'quota_exhausted'
+  if(/한도 차단/.test(m))return 'quota_blocked'
+  if(/개인 구독 계정/.test(m))return 'account_unconfirmed'
+  if(/OAuth 인증|ChatGPT 구독 인증/.test(m))return 'login_unconfirmed'
+  if(/형식|일부 미확인|초기화 시각/.test(m))return 'quota_format_unconfirmed'
+  if(/경고 미확인/.test(m))return 'cli_warning'
+  return 'probe_failed'
+}

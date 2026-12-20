@@ -18,7 +18,7 @@ import { normalizeGeminiProblem, normalizeMuseProblem } from './connection-healt
 import { GEMINI_AGENT, GEMINI_AGENT_NAME } from './gemini-agent-config.mjs'
 import { crownCore } from './crown-core.mjs'
 import { readCodexQuota } from './crown-quota.mjs'
-import { verifySubscription } from './subscription-guard.mjs'
+import { verifySubscription, subscriptionFailureReason } from './subscription-guard.mjs'
 import {recordBridgeOutcome,latestBridgeOutcomes} from './availability-evidence.mjs'
 import { available as availableTools } from './tool-bridge.mjs'
 import { authenticateController, readController } from './crown-controller-auth.mjs'
@@ -446,9 +446,9 @@ http.createServer(async (q, s) => {
           const provider=body.action.slice('subscription-'.length)
           try{
             const bin=availableTools().find(t=>t.tool===provider)?.bin
-            let windows=null
-            try{if(bin)windows=await verifySubscription(provider,bin,undefined,{observe:true})}catch{}
-            return send(crown.subscriptionQuota(provider,windows))
+            let windows=null,reason=bin?null:'cli_missing'
+            try{if(bin)windows=await verifySubscription(provider,bin,undefined,{observe:true})}catch(e){reason=subscriptionFailureReason(e)}
+            return send(crown.subscriptionQuota(provider,windows,reason))
           }finally{crownQuotaBusy=false}
         }
         case 'quota-codex': {

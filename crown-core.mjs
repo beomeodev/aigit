@@ -46,9 +46,10 @@ function quotaView(windows, now) {
 function validWindow(w) {
   return plain(w) && typeof w.label==='string' && w.label.length>0 && w.label.length<=100 && Number.isFinite(w.remaining) && w.remaining>=0 && w.remaining<=100 && Number.isSafeInteger(w.observedAt) && w.observedAt>0 && (w.resetAt===null || Number.isSafeInteger(w.resetAt) && w.resetAt>0) && ['manual','codex-rpc','agy-usage'].includes(w.source) && typeof w.denied==='boolean'
 }
+const SUB_REASONS=new Set(['cli_missing','paid_credits_unconfirmed','included_usage_unconfirmed','quota_exhausted','quota_blocked','account_unconfirmed','login_unconfirmed','quota_format_unconfirmed','cli_warning','probe_failed'])
 function subscriptionView(value,now) {
   if(!value)return {state:'unknown',observedAt:null}
-  return {state:value.observedAt<=now&&now-value.observedAt<FRESH_MS?value.state:'stale',observedAt:value.observedAt}
+  return {state:value.observedAt<=now&&now-value.observedAt<FRESH_MS?value.state:'stale',observedAt:value.observedAt,reason:SUB_REASONS.has(value.reason)?value.reason:null}
 }
 function validSubscription(v){return plain(v)&&['verified','blocked'].includes(v.state)&&Number.isSafeInteger(v.observedAt)&&v.observedAt>0}
 function readState(file) {
@@ -177,13 +178,14 @@ export function crownCore({file,rooms,dispatch,now=Date.now}) {
       ws.push({label:label.trim(),remaining,resetAt,observedAt:now(),source:'manual',denied:false});s.quotas[pool]=ws;persist(file,s);return quotaView(ws,now())
     },
     codexQuota(windows) { if(!Array.isArray(windows)||!windows.length||windows.length>50||!windows.every(w=>validWindow(w)&&w.source==='codex-rpc'))throw err('Codex 한도 응답 형식을 확인하지 못했습니다.');const s=load();s.quotas['openai-chat-codex']=windows;persist(file,s);return quotaView(windows,now()) },
-    subscriptionQuota(provider,windows) {
+    subscriptionQuota(provider,windows,reason=null) {
       if(!['codex','antigravity'].includes(provider))throw err('구독 조회 미지원')
       const source=provider==='codex'?'codex-rpc':'agy-usage',pool=PROVIDERS[provider].pool||provider
       if(windows!==null&&(!Array.isArray(windows)||!windows.length||windows.length>50||!windows.every(w=>validWindow(w)&&w.source===source)))throw err('구독 한도 형식 미확인')
       const s=load(),at=now()
       s.subscriptions??={}
-      s.subscriptions[provider]={state:windows&&windows.every(w=>!w.denied&&w.remaining>0)?'verified':'blocked',observedAt:at}
+      const verified=windows&&windows.every(w=>!w.denied&&w.remaining>0)
+      s.subscriptions[provider]={state:verified?'verified':'blocked',observedAt:at,reason:verified?null:SUB_REASONS.has(reason)?reason:windows?'quota_exhausted':'probe_failed'}
       // Failed checks must never leave an old positive observation usable.
       s.quotas[pool]=windows||[]
       persist(file,s)
