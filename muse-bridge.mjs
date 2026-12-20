@@ -121,11 +121,11 @@ async function run(){
   try{const old=Number(fs.readFileSync(LOCK,'utf8'));if(old&&old!==process.pid){process.kill(old,0);throw Error('이미 실행 중입니다.')}}catch(e){if(e.message.startsWith('이미')||e.code==='EPERM')throw e}
   fs.writeFileSync(LOCK,String(process.pid),{mode:0o600})
   const browser=new MuseBrowser(),attempted=new Set(),seats=new Set()
-  let ready=false,problem='checking',busy=false,checking=null,chain=Promise.resolve()
+  let ready=false,problem='checking',busy=false,checking=null,checkedAt=null,chain=Promise.resolve()
   const clean=()=>{browser.close();try{if(fs.readFileSync(LOCK,'utf8')===String(process.pid))fs.unlinkSync(LOCK)}catch{}}
   process.on('exit',clean);for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{clean();process.exit(0)})
-  const check=()=>{if(busy||checking)return;checking=(async()=>{try{await browser.status({reconnect:true});ready=true;problem='checking'}catch(e){const next=normalizeMuseProblem(e?.problem);if(ready||next!==problem)log('뮤즈 화면 확인 실패',next);ready=false;problem=next}finally{checking=null}})()}
-  const heartbeat=()=>api('POST','/api/muse',{body:{ready,problem}})
+  const check=()=>{if(busy||checking)return;checking=(async()=>{try{await browser.status({reconnect:true});ready=true;problem='checking'}catch(e){const next=normalizeMuseProblem(e?.problem);if(ready||next!==problem)log('뮤즈 화면 확인 실패',next);ready=false;problem=next}finally{checkedAt=Date.now();checking=null}})()}
+  const heartbeat=()=>api('POST','/api/muse',{body:{ready,problem,busy,checkedAt}})
   const timer=setInterval(check,12000);timer.unref();void check()
   function queue(fn){const job=chain.then(fn,fn);chain=job.catch(()=>{});return job}
   async function seat(s){

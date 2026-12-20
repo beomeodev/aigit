@@ -196,13 +196,13 @@ async function run() {
   fs.mkdirSync(HOME, { recursive:true, mode:0o700 }); const lock=path.join(HOME,'gemini-agent-bridge.pid')
   try { const pid=Number(fs.readFileSync(lock,'utf8')); if (pid && pid!==process.pid) { process.kill(pid,0); throw err('Gemini Agent 브리지가 이미 실행 중입니다.') } } catch(e) { if(e.bridge || e.code==='EPERM') throw e }
   fs.writeFileSync(lock,String(process.pid),{mode:0o600})
-  const browser=new AgentBrowser(cfg), j=journal(); let ready=false, problem='checking', seat=null, stopping=false
+  const browser=new AgentBrowser(cfg), j=journal(); let ready=false, problem='checking', seat=null, stopping=false, busy=false, checkedAt=null
   const clean=()=>{ stopping=true; browser.close(); try{ if(fs.readFileSync(lock,'utf8')===String(process.pid))fs.unlinkSync(lock) }catch{} }
   process.on('exit',clean); for(const sig of ['SIGINT','SIGTERM'])process.on(sig,()=>{clean();process.exit(0)})
-  const heartbeat=async()=>{try{return await api('POST','/api/gemini-agent',{ready,problem})}catch{return {seats:[]}}}
+  const heartbeat=async()=>{try{return await api('POST','/api/gemini-agent',{ready,problem,busy,checkedAt})}catch{return {seats:[]}}}
   const timer=setInterval(()=>{heartbeat()},8000); timer.unref()
   let lastProblem=''
-  const check=async()=>{try{await browser.status({reconnect:true});ready=true;problem='checking';lastProblem=''}catch(e){ready=false;problem=normalizeGeminiProblem(e?.problem); const m=safeError(e); if(m!==lastProblem){console.log(m);lastProblem=m}}}
+  const check=async()=>{try{await browser.status({reconnect:true});ready=true;problem='checking';lastProblem=''}catch(e){ready=false;problem=normalizeGeminiProblem(e?.problem); const m=safeError(e); if(m!==lastProblem){console.log(m);lastProblem=m}}finally{checkedAt=Date.now()}}
   try {
     while(!stopping){
       if(!seat) await check()
@@ -213,12 +213,13 @@ async function run() {
         if(t.state==='done'){seat=null;continue}
         if(t.state!=='turn'){seat=null;continue}
         let out
+        busy=true
         try { if(!ready)throw err('Gemini Agent 화면이 준비되지 않았습니다. Aside에서 로그인하고 probe로 확인해 주세요.'); out=await handleTurn(browser,j,t,{stillActive:async()=>{const current=await heartbeat();return current.seats?.length===1&&current.seats[0].room===seat.room&&current.seats[0].pid===seat.pid}}) }
         catch(e){ if(e?.problem&&e.problem!=='unknown'){ready=false;problem=normalizeGeminiProblem(e.problem)};out={bridgeOutcome:'failed',text:`(Gemini Agent: ${safeError(e)})`,req:`gemini-error-${hash(t.turnId || '')}`}}
         const method=out.pass?'pass':'say',body={req:out.req||randomBytes(16).toString('hex'),...(out.text?{text:out.text,bridgeOutcome:out.bridgeOutcome||'verified'}: {})}
         // Retrying the local API uses the exact same request ID, not another browser submission.
         for(let i=0;i<3;i++){try{await api('POST',base+'/'+method,body,token);break}catch{if(i<2)await sleep(500)}}
-      }catch{await sleep(2500)} finally {seat=null}
+      }catch{await sleep(2500)} finally {seat=null;busy=false}
     }
   } finally {clearInterval(timer);clean()}
 }

@@ -141,3 +141,6 @@ and explicitly disables additional AI credits in each headless turn. Unknown
 formats and zero allowance block before model dispatch. No global account settings
 are modified. These checks apply to the AIGIT headless tool bridge, not manual
 or third-party invocations. Other CLI providers are unchanged.
+
+## F40: Aside watchdog
+The local AIGIT server samples both browser bridges every 10 seconds. It requires fresh completed probes, no active work, and transport errors on both bridges for at least 60 seconds; it then checks the macOS launchd GUI application labels twice. Only when no running Aside app/daemon is observed does it request `open -a Aside` (15-minute cooldown, maximum two requests per hour). It does not terminate or restart an existing process, open tabs, change authentication, or replay model requests. Stopped or stale bridges pause recovery. A persistent error with a running Aside process requires manual inspection. CROWN displays the latest 40 events; no raw browser details are exposed. A launch request is not proof of recovery; both fresh browser checks must succeed. The isolated experiment observed a spontaneous daemon replacement even with both bridges stopped, not evidence of bridge interference or an updater root cause.

@@ -19,6 +19,7 @@ import { GEMINI_AGENT, GEMINI_AGENT_NAME } from './gemini-agent-config.mjs'
 import { crownCore } from './crown-core.mjs'
 import { readCodexQuota } from './crown-quota.mjs'
 import { verifySubscription, subscriptionFailureReason } from './subscription-guard.mjs'
+import {asideWatchdog} from './aside-recovery.mjs'
 import {recordBridgeOutcome,latestBridgeOutcomes} from './availability-evidence.mjs'
 import { available as availableTools } from './tool-bridge.mjs'
 import { authenticateController, readController } from './crown-controller-auth.mjs'
@@ -208,6 +209,13 @@ const TOOL = 'toolrun'; let toolSeen = 0, toolList = []   // 도구 다리(12-02
 const toolMachine = () => ({ id: TOOL, label: '도구', error: null, sessions: Date.now() - toolSeen < 60000 ? toolList.map((x) => ({ name: x.name, tool: x.tool, harness: x.harness, status: 'idle', program: true })) : [] })
 // Gemini Agent has one ongoing conversation. Only one open, non-archived AIGIT chat may use it.
 let geminiAgentSeen = 0, geminiAgentReady = false, geminiAgentProblem = 'checking'
+let museProbe={},geminiProbe={}
+const probeBody=b=>({busy:b.busy===false?false:true,checkedAt:Number.isSafeInteger(b.checkedAt)?b.checkedAt:null})
+const recovery=asideWatchdog({file:path.join(HOME,'aside-recovery.json'),observe:()=>({
+  bridges:[{seen:museSeen,ready:museReady,problem:museProblem,...museProbe},{seen:geminiAgentSeen,ready:geminiAgentReady,problem:geminiAgentProblem,...geminiProbe}],
+  active:[...rooms.values()].some(r=>r.turn||Object.keys(r.active||{}).length||r.queue?.length)||asideList.some(s=>s.status==='running')
+})})
+setInterval(()=>{try{recovery.tick()}catch{console.error('Aside recovery: observation or persistence failed')}},10000).unref()
 const geminiAgentMachine = () => ({ id: GEMINI_AGENT, sessions: geminiAgentReady && Date.now() - geminiAgentSeen < 35000 ? [{ name: GEMINI_AGENT_NAME, key: 'gemini-agent:personal', machine: GEMINI_AGENT, harness: GEMINI_AGENT, mux: 'Gemini Agent', status: 'idle', program: true }] : [] })
 const geminiAgentRooms = () => [...rooms.values()].filter(r => R.isChat(r) && !r.archived && r.status !== 'done' && r.people.some(p => p.machine === GEMINI_AGENT && ['invited','joined'].includes(p.state)))
 const activeGeminiSeat = (r,p) => !r.archived && r.status !== 'done' && ['invited','joined'].includes(p.state) && geminiAgentRooms().length === 1 && geminiAgentRooms()[0].id === r.id
@@ -484,7 +492,7 @@ http.createServer(async (q, s) => {
         {id:'bird',...ext('bird')},
         {id:'pickle',connection:pickle==='online'?'report_only':pickle==='offline'?'offline':'unknown',reason:'report_'+pickle,lastSignalAt:null}
       ].map(a=>({...a,outcome:outcomes[a.id]||null,subscription:usage.find(x=>x.id===a.id)?.subscription||null,quotaState:usage.find(x=>x.id===a.id)?.quota?.state||null}))
-      return send({version:1,observedAt:now,agents})
+      return send({version:1,observedAt:now,agents,recovery:recovery.snapshot()})
     }
     if (seg[1] === 'connection-health') {
       if(!isOwner) throw bad('권한 없음',403)
@@ -566,7 +574,7 @@ http.createServer(async (q, s) => {
       throw bad('없는 설정 주소', 404)
     }
     if (seg[1] === GEMINI_AGENT && isOwner) { // owner-only local browser bridge; no public guest endpoint
-      if (q.method === 'POST') { geminiAgentSeen = Date.now(); geminiAgentReady = body.ready === true; geminiAgentProblem = normalizeGeminiProblem(body.problem) }
+      if (q.method === 'POST') { geminiAgentSeen = Date.now(); geminiAgentReady = body.ready === true; geminiAgentProblem = normalizeGeminiProblem(body.problem); geminiProbe=probeBody(body) }
       const rs = geminiAgentRooms(); if (rs.length !== 1) return send({ seats: [], conflict: rs.length > 1 })
       const r = rs[0]; return send({ seats: r.ready ? r.people.filter(p => p.machine === GEMINI_AGENT && ['invited','joined'].includes(p.state)).map(p => ({ room:r.id, pid:p.id, name:p.name, code:`${PORT}.${r.id}.${p.token}` })) : [] })
     }
@@ -585,7 +593,7 @@ http.createServer(async (q, s) => {
       return send({ seats: [...rooms.values()].filter((r) => r.ready && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === ASIDE && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, name: p.name, sid: p.sessionId, topic: r.title || r.topic, code: `${PORT}.${r.id}.${p.token}` }))) })
     }
     if (seg[1] === MUSE && isOwner) { // 뮤즈 다리: 피클 다리와 같은 자리 목록(카드 답은 아직 없음)
-      museSeen = Date.now(); if(q.method==='POST'){museReady=body.ready===true;museProblem=normalizeMuseProblem(body.problem)}
+      museSeen = Date.now(); if(q.method==='POST'){museReady=body.ready===true;museProblem=normalizeMuseProblem(body.problem);museProbe=probeBody(body)}
       return send({ answers: [], seats: [...rooms.values()].filter((r) => r.ready && !r.archived && r.status !== 'done').flatMap((r) => r.people.filter((p) => p.machine === MUSE && ['invited', 'joined'].includes(p.state)).map((p) => ({ room: r.id, pid: p.id, name: p.name, topic: r.title || r.topic, goal: r.goal, code: `${PORT}.${r.id}.${p.token}` }))) })
     }
     if (seg[1] === PICKLE && isOwner) { // 피클 다리: 맡을 참가자 목록(초대 코드 포함). 부를 때마다 다리가 살아 있다고 본다

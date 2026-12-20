@@ -142,3 +142,8 @@ Pending grouped device/account checks:
 - [ ] Extend quota UI with verified observations and distinguish authenticated, blocked, exhausted and unverified routes, without reading account secrets or treating old percentages as live.
 
 Scope: AIGIT headless tool bridge only. External/manual CLI invocations, Orca sessions, and other providers are not guarded by this change. Account-level billing switches and concurrent provider usage are outside this process's control.
+
+# F40 — Aside connection recovery (CROWN)
+- [x] Observe fresh, idle Muse and Gemini browser probes; wait at least 60 seconds for natural reconnection.
+- [x] When both show transport failure and two launchd checks show no running Aside application/daemon, request only `open -a Aside`; persist bounded recovery history and enforce 15-minute cooldown / at most two attempts per hour. No kill, tab creation, login change, or model replay.
+- [ ] Mac mini deployment and actual reconnection observation. A stopped bridge or active work pauses automatic recovery. Persistent running-browser/profile failure is manual.
