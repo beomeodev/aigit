@@ -8,6 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { HOME, ownerName } from './settings.mjs'
 import { normalizeGeminiProblem, ASIDE_PROBLEMS } from './connection-health.mjs'
+import {quotaBinding,browserQuotaCollector} from './browser-quota.mjs'
 import { asideReplArgs, classifyAside, asideProblem } from './aside-target.mjs'
 import { readAgentConfig, writeAgentConfig, validateAgentUrl, configPath } from './gemini-agent-config.mjs'
 
@@ -108,8 +109,8 @@ export class AsideRepl {
 export class AgentBrowser {
   constructor(cfg, repl = new AsideRepl()) { this.cfg = cfg; this.repl = repl; this.targetId = null }
   attach() {
-    const allowed = JSON.stringify(this.cfg.url), pinned = JSON.stringify(this.targetId)
-    return `const allowed=${allowed}; const pinned=${pinned}; const valid=raw=>{try{const u=new URL(raw);return u.origin+u.pathname.replace(/\\/$/,'')===allowed&&!u.hash&&[...u.searchParams].every(([k,v])=>k==='pli'&&v==='1')}catch{return false}}; const tabsHere=(await listBrowserTabs()).filter(t=>typeof t.targetId==='string'&&valid(t.url)); const picks=pinned?tabsHere.filter(t=>t.targetId===pinned):tabsHere; if(picks.length!==1)return {problem:pinned?'tab_changed':tabsHere.length?'multiple_tabs':'no_tab'}; const chosen=picks[0]; const ga=await attachBrowserTab(chosen.targetId); if(!valid(ga.url()))return {problem:'tab_changed'};`
+    const allowed = JSON.stringify(this.cfg.url), pinned = JSON.stringify(this.targetId), excluded=JSON.stringify(quotaBinding('gemini-agent')?.targetId||null)
+    return `const allowed=${allowed}; const pinned=${pinned}; const excluded=${excluded}; const valid=raw=>{try{const u=new URL(raw);return u.origin+u.pathname.replace(/\\/$/,'')===allowed&&!u.hash&&[...u.searchParams].every(([k,v])=>k==='pli'&&v==='1')}catch{return false}}; const tabsHere=(await listBrowserTabs()).filter(t=>typeof t.targetId==='string'&&t.targetId!==excluded&&valid(t.url)); const picks=pinned?tabsHere.filter(t=>t.targetId===pinned):tabsHere; if(picks.length!==1)return {problem:pinned?'tab_changed':tabsHere.length?'multiple_tabs':'no_tab'}; const chosen=picks[0]; const ga=await attachBrowserTab(chosen.targetId); if(!valid(ga.url()))return {problem:'tab_changed'};`
   }
   checkAttach(result) {
     if (result?.problem === 'no_tab') throw err('Aside에서 로그인된 Gemini Agent(/agent) 탭을 직접 열어 주세요.','no_tab')
@@ -197,6 +198,7 @@ async function run() {
   try { const pid=Number(fs.readFileSync(lock,'utf8')); if (pid && pid!==process.pid) { process.kill(pid,0); throw err('Gemini Agent 브리지가 이미 실행 중입니다.') } } catch(e) { if(e.bridge || e.code==='EPERM') throw e }
   fs.writeFileSync(lock,String(process.pid),{mode:0o600})
   const browser=new AgentBrowser(cfg), j=journal(); let ready=false, problem='checking', seat=null, stopping=false, busy=false, checkedAt=null
+  const collectQuota=browserQuotaCollector('gemini-agent',browser.repl)
   const clean=()=>{ stopping=true; browser.close(); try{ if(fs.readFileSync(lock,'utf8')===String(process.pid))fs.unlinkSync(lock) }catch{} }
   process.on('exit',clean); for(const sig of ['SIGINT','SIGTERM'])process.on(sig,()=>{clean();process.exit(0)})
   const heartbeat=async()=>{try{return await api('POST','/api/gemini-agent',{ready,problem,busy,checkedAt})}catch{return {seats:[]}}}
@@ -205,7 +207,7 @@ async function run() {
   const check=async()=>{try{await browser.status({reconnect:true});ready=true;problem='checking';lastProblem=''}catch(e){ready=false;problem=normalizeGeminiProblem(e?.problem); const m=safeError(e); if(m!==lastProblem){console.log(m);lastProblem=m}}finally{checkedAt=Date.now()}}
   try {
     while(!stopping){
-      if(!seat) await check()
+      if(!seat){await check();if(ready)await collectQuota()}
       const {seats=[]}=await heartbeat(); if(seats.length!==1){seat=null;await sleep(5000);continue}
       seat=seats[0];const token=seat.code.split('.').slice(2).join('.'),base=`/api/rooms/${seat.room}`
       try {

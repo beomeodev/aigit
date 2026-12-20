@@ -153,3 +153,7 @@ Scope: AIGIT headless tool bridge only. External/manual CLI invocations, Orca se
 - [ ] Mac native Pickle bridge real usage event and account match verification; Slack-only reports do not provide quota.
 - [x] CROWN mobile input design: Pickle and Bird Korean daily 04:00 KST reset, actual used percentage and optional coupon count, no automatic coupon consumption.
 - [ ] Bird automatic acquisition pending supported read-only account path; Gemini/Muse pending live usage screens. Claude Code deferred (not subscribed).
+
+# F43 phase 3 — browser usage (Gemini/Muse)
+- [x] Explicitly bound separate settings tab, read-only localized screenshot parser and deduplicated observations. No automatic tab opening, model calls, or navigation. Unchanged screen does not refresh the observation timestamp.
+- [ ] Verify actual Aside settings DOM, account identity and reset behavior on Mac; bind with `node browser-quota.mjs list` and `node browser-quota.mjs bind <provider> <targetId>`. Rebind after tab ID changes. Until verified, use CROWN manual observations.

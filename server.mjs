@@ -19,6 +19,7 @@ import { GEMINI_AGENT, GEMINI_AGENT_NAME } from './gemini-agent-config.mjs'
 import { crownCore } from './crown-core.mjs'
 import { readCodexQuota } from './crown-quota.mjs'
 import { verifySubscription, subscriptionFailureReason } from './subscription-guard.mjs'
+import {mergeBrowserQuota} from './browser-quota.mjs'
 import {pickleObservation} from './pickle-quota.mjs'
 import {asideWatchdog} from './aside-recovery.mjs'
 import {recordBridgeOutcome,latestBridgeOutcomes} from './availability-evidence.mjs'
@@ -479,7 +480,7 @@ http.createServer(async (q, s) => {
     if (seg[1] === 'crown-usage') {
       if(!isOwner) throw bad('권한 없음',403)
       if(q.method!=='GET'||seg.length!==2) throw bad('없는 한도 조회 동작',404)
-      return send({agents:pickleQuota.merge(crown.usage())})
+      return send({agents:mergeBrowserQuota(pickleQuota.merge(crown.usage()),HOME)})
     }
     if(seg[1]==='availability-evidence'){
       if(!isOwner||q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1')throw bad('권한 없음',403)
