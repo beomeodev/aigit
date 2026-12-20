@@ -19,6 +19,7 @@ import { GEMINI_AGENT, GEMINI_AGENT_NAME } from './gemini-agent-config.mjs'
 import { crownCore } from './crown-core.mjs'
 import { readCodexQuota } from './crown-quota.mjs'
 import { verifySubscription } from './subscription-guard.mjs'
+import {recordBridgeOutcome,latestBridgeOutcomes} from './availability-evidence.mjs'
 import { available as availableTools } from './tool-bridge.mjs'
 import { authenticateController, readController } from './crown-controller-auth.mjs'
 import { collaborationEngine, controllerGrant, grantMatches } from './crown-collaboration.mjs'
@@ -465,6 +466,26 @@ http.createServer(async (q, s) => {
       if(q.method!=='GET'||seg.length!==2) throw bad('없는 한도 조회 동작',404)
       return send({agents:crown.usage()})
     }
+    if(seg[1]==='availability-evidence'){
+      if(!isOwner||q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1')throw bad('권한 없음',403)
+      if(q.method!=='GET'||seg.length!==2)throw bad('없는 가용성 조회',404)
+      const now=Date.now(), web=WEBS.read(), guests=web.on?WEBS.guests():[], online=now-toolSeen<60000
+      const outcomes=latestBridgeOutcomes(rooms.values())
+      let usage=[];try{usage=crown.usage()}catch{}
+      const forBrowser=(seen,ready,problem)=>({connection:now-seen>=35000?'offline':ready===true?'ready':'unready',reason:now-seen>=35000?'heartbeat_missing':ready===true?'screen_ready':problem,lastSignalAt:seen||null})
+      const forTool=(id)=>({connection:!online?'offline':toolList.some(t=>t.tool===id)?'registered':'not_registered',reason:!online?'heartbeat_missing':toolList.some(t=>t.tool===id)?'cli_registered':'cli_missing',lastSignalAt:toolSeen||null})
+      const ext=id=>({connection:guests.some(g=>g.id===id)?'external':'unknown',reason:guests.some(g=>g.id===id)?'external_configured':'external_unverified',lastSignalAt:null})
+      const pickle=pickleSlack.status().state
+      const agents=[
+        {id:'muse',...forBrowser(museSeen,museReady,museProblem)},
+        {id:'gemini-agent',...forBrowser(geminiAgentSeen,geminiAgentReady,geminiAgentProblem)},
+        {id:'codex',...forTool('codex')},{id:'antigravity',...forTool('antigravity')},{id:'claude-code',...forTool('claude')},
+        {id:'dots',...(now-dotsSeen<35000?{connection:'external',reason:'slack_signal',lastSignalAt:dotsSeen}:ext('dots'))},
+        {id:'bird',...ext('bird')},
+        {id:'pickle',connection:pickle==='online'?'report_only':pickle==='offline'?'offline':'unknown',reason:'report_'+pickle,lastSignalAt:null}
+      ].map(a=>({...a,outcome:outcomes[a.id]||null,subscription:usage.find(x=>x.id===a.id)?.subscription||null,quotaState:usage.find(x=>x.id===a.id)?.quota?.state||null}))
+      return send({version:1,observedAt:now,agents})
+    }
     if (seg[1] === 'connection-health') {
       if(!isOwner) throw bad('권한 없음',403)
       if(q.method!=='GET'||seg.length!==2) throw bad('없는 연결 진단 동작',404)
@@ -782,6 +803,7 @@ http.createServer(async (q, s) => {
       else if (act === 'say') R.say(r, p, body.text || ''); else R[act](r, p)
       if (direct && act === 'say') direct.crownDirectOutcome = {state:'answered', replyN:r.messages.at(-1).n}
       else if (direct && ['pass','leave'].includes(act)) direct.crownDirectOutcome = {state:'failed', reason:act === 'pass' ? 'participant_passed' : 'participant_left'}
+      if(act==='say')recordBridgeOutcome(r,p,body.bridgeOutcome)
       p.lastReq = body.req; save(r); bump(r); return send({ ok: true })
     }
     if (q.method === 'GET' && act === 'wait') {

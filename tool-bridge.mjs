@@ -75,7 +75,7 @@ async function seat(s) {
   const tok = s.code.split('.').slice(2).join('.'), base = `/api/rooms/${s.room}`
   const def = Object.values(TOOLS).find((t) => t.label === s.name) || TOOLS[s.tool]; const tid = def ? Object.keys(TOOLS).find((k) => TOOLS[k] === def) : null
   log('자리 맡음', s.room, s.name, tid || '?')
-  const post = (act, text) => api('POST', `${base}/${act}`, { token: tok, body: text != null ? { text, req: crypto.randomUUID() } : { req: crypto.randomUUID() } }).catch((e) => log('올리기 실패', s.room, e.message))
+  const post = (act, text, bridgeOutcome) => api('POST', `${base}/${act}`, { token: tok, body: text != null ? { text, req: crypto.randomUUID(), ...(bridgeOutcome?{bridgeOutcome}:{}) } : { req: crypto.randomUUID() } }).catch((e) => log('올리기 실패', s.room, e.message))
   for (let fails = 0; ;) {
     let x
     try { x = await api('GET', `${base}/wait`, { token: tok }); fails = 0 } catch (e) { if (++fails > 5) break; await sleep(3000); continue }
@@ -91,7 +91,7 @@ async function seat(s) {
     }
     const out = t.e ? `(${s.name}에 묻지 못했습니다: ${t.e.message})` : t.r?.error ? `(${s.name} ${t.r.error})` : (t.r?.text || '').trim()
     if (!out) await post('pass')
-    else await post('say', out.length > MAX_OUT ? out.slice(0, MAX_OUT) + '…' : out)
+    else await post('say', out.length > MAX_OUT ? out.slice(0, MAX_OUT) + '…' : out, t.e||t.r?.error?'failed':'verified')
     log('차례 처리', s.room, t.e ? '실패' : `말함 ${out.length}자`)
   }
   seats.delete(s.pid)

@@ -214,8 +214,8 @@ async function run() {
         if(t.state!=='turn'){seat=null;continue}
         let out
         try { if(!ready)throw err('Gemini Agent 화면이 준비되지 않았습니다. Aside에서 로그인하고 probe로 확인해 주세요.'); out=await handleTurn(browser,j,t,{stillActive:async()=>{const current=await heartbeat();return current.seats?.length===1&&current.seats[0].room===seat.room&&current.seats[0].pid===seat.pid}}) }
-        catch(e){ if(e?.problem&&e.problem!=='unknown'){ready=false;problem=normalizeGeminiProblem(e.problem)};out={text:`(Gemini Agent: ${safeError(e)})`,req:`gemini-error-${hash(t.turnId || '')}`}}
-        const method=out.pass?'pass':'say',body={req:out.req||randomBytes(16).toString('hex'),...(out.text?{text:out.text}: {})}
+        catch(e){ if(e?.problem&&e.problem!=='unknown'){ready=false;problem=normalizeGeminiProblem(e.problem)};out={bridgeOutcome:'failed',text:`(Gemini Agent: ${safeError(e)})`,req:`gemini-error-${hash(t.turnId || '')}`}}
+        const method=out.pass?'pass':'say',body={req:out.req||randomBytes(16).toString('hex'),...(out.text?{text:out.text,bridgeOutcome:out.bridgeOutcome||'verified'}: {})}
         // Retrying the local API uses the exact same request ID, not another browser submission.
         for(let i=0;i<3;i++){try{await api('POST',base+'/'+method,body,token);break}catch{if(i<2)await sleep(500)}}
       }catch{await sleep(2500)} finally {seat=null}

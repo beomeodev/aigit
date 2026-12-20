@@ -139,10 +139,10 @@ async function run(){
         const out=await queue(async()=>{
           busy=true
           try{if(checking)await checking;return await handleMuseTurn(browser,t,s.room,{attempted,stillActive:async()=>{const h=await heartbeat();return h.seats?.some(x=>x.room===s.room&&x.pid===s.pid)}})}
-          catch(e){const code=normalizeMuseProblem(e?.problem);log('뮤즈 요청 처리 실패',code);if(code.startsWith('aside')||['no_tab','multiple_tabs','tab_changed','wrong_page','composer','draft','busy'].includes(code)){ready=false;problem=code}return {text:'(뮤즈: '+museError(code).message+')',req:'muse-'+hash(t.turnId||'')}}
+          catch(e){const code=normalizeMuseProblem(e?.problem);log('뮤즈 요청 처리 실패',code);if(code.startsWith('aside')||['no_tab','multiple_tabs','tab_changed','wrong_page','composer','draft','busy'].includes(code)){ready=false;problem=code}return {bridgeOutcome:'failed',text:'(뮤즈: '+museError(code).message+')',req:'muse-'+hash(t.turnId||'')}}
           finally{busy=false}
         })
-        try{await api('POST',base+'/say',{token,body:out})}catch{log('뮤즈 결과 등록 실패; 자동 모델 재호출 없음');await sleep(1000)}
+        try{await api('POST',base+'/say',{token,body:{...out,bridgeOutcome:out.bridgeOutcome||'verified'}})}catch{log('뮤즈 결과 등록 실패; 자동 모델 재호출 없음');await sleep(1000)}
       }
     }finally{seats.delete(s.pid)}
   }

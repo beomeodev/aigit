@@ -79,6 +79,12 @@ test('isolated actual AIGIT server + tool bridge + fake agy CLI: discovery, invi
     await api('POST','rooms/'+r.id+'/tell',{text:'@Antigravity AGY_TEST'})
     const answer=await eventually(async()=> (await api('GET','rooms/'+r.id+'?peek=1')).messages.find(m=>m.from==='Antigravity'&&m.text==='AGY_TEST_OK'))
     assert.equal(answer.kind,'talk')
+    const observed=await api('GET','availability-evidence')
+    assert.equal(observed.agents.find(a=>a.id==='antigravity').outcome.status,'verified')
+    assert.ok(observed.agents.find(a=>a.id==='antigravity').outcome.lastVerifiedAt>0)
+    assert.ok(!JSON.stringify(observed).includes('AGY_TEST_OK'))
+    const nonowner=await fetch(base+'availability-evidence',{headers:{'x-agenttalk':'not-owner'}})
+    assert.equal(nonowner.status,403)
   }finally{
     await Promise.all(children.map(c=>new Promise(r=>{if(c.exitCode!==null||c.signalCode!==null)return r();c.once('exit',r);c.kill()})))
     fs.rmSync(home,{recursive:true,force:true})
