@@ -10,6 +10,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { PickleClient } from './vendor/openpickle/src/index.ts'
+import { pickleWindow } from './pickle-quota.mjs'
 import { ownerName } from './settings.mjs'
 
 const HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk')
@@ -84,7 +85,15 @@ function client() {
 const taken = new Set()   // 차례·듣기가 이미 가져간 글의 seq(따로 올리지 않는다)
 let turn = null   // {sentId, sentSeq, texts:[], notes:[], done, timer, lastAt}
 const strip = (t) => [...String(t).matchAll(/<bubble>([\s\S]*?)<\/bubble>/g)].map((m) => m[1].trim()).filter(Boolean).join('\n') || String(t).replace(/<\/?bubble>/g, '').trim()
+let quotaPublishing=false,quotaPending=null
+async function publishQuota(window){
+  quotaPending=window;if(quotaPublishing)return
+  quotaPublishing=true
+  try{while(quotaPending){const next=quotaPending;quotaPending=null;try{await api('POST','/api/pickle-quota',{body:next})}catch{}}}finally{quotaPublishing=false}
+}
 function onEvent(e) {
+  const window=pickleWindow(e)
+  if(window)void publishQuota(window)
   if (e.event === 'room' && pcRef) watchCards(pcRef)   // 방이 앞으로 나가면 새 카드·카드 상태를 읽는다
   if (!turn || e.event !== 'chat' || !e.data) return
   const d = e.data

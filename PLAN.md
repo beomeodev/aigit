@@ -147,3 +147,9 @@ Scope: AIGIT headless tool bridge only. External/manual CLI invocations, Orca se
 - [x] Observe fresh, idle Muse and Gemini browser probes; wait at least 60 seconds for natural reconnection.
 - [x] When both show transport failure and two launchd checks show no running Aside application/daemon, request only `open -a Aside`; persist bounded recovery history and enforce 15-minute cooldown / at most two attempts per hour. No kill, tab creation, login change, or model replay.
 - [ ] Mac mini deployment and actual reconnection observation. A stopped bridge or active work pauses automatic recovery. Persistent running-browser/profile failure is manual.
+
+# F43 phase 2 — Korean mobile accounts
+- [x] Pickle existing native bridge usage events: consume only valid daily allowance/remaining/reset, independently store owner-only passive observations. No new provider endpoint or model call.
+- [ ] Mac native Pickle bridge real usage event and account match verification; Slack-only reports do not provide quota.
+- [x] CROWN mobile input design: Pickle and Bird Korean daily 04:00 KST reset, actual used percentage and optional coupon count, no automatic coupon consumption.
+- [ ] Bird automatic acquisition pending supported read-only account path; Gemini/Muse pending live usage screens. Claude Code deferred (not subscribed).
