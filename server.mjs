@@ -275,9 +275,27 @@ function crownDirectTarget(r) {
   const p = r.people[0]
   return ['toolrun','muse','gemini-agent'].includes(p.machine) && ['joined','invited'].includes(p.state) ? p.id : null
 }
-const view = (r) => ({ ...r, crownDirect: { version: 1, target: crownDirectTarget(r) }, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
+// Track only unambiguous, isolated direct turns. Unrelated messages never prove completion.
+function directTurn(r, p) {
+  if (!p || r.people.length !== 1 || !R.isChat(r)) return null
+  const m = r.messages.findLast(x => x.kind === 'owner')
+  if (!m?.crownDirectId || m.crownDirectTarget !== p.id || !['registered','awaiting_reply'].includes(m.crownDirectOutcome?.state)) return null
+  return m
+}
+function directObserved(r,p) {
+  const m = directTurn(r,p)
+  return m && p.seen < m.n && p.given >= m.n && m.crownDirectOutcome.state === 'awaiting_reply' ? m : null
+}
+const view = (r) => ({ ...r, crownDirect: { version: 1, tracking: 1, target: crownDirectTarget(r) }, messages: r.messages.map((m) => (m.kind === 'card' && liveUrls.has(m.card.id) ? { ...m, card: { ...m.card, live: liveUrls.get(m.card.id) } } : m)), people: r.people.map(({ token, ...p }) => p), turnName: r.people.find((p) => p.id === r.turn)?.name || null, typing: [...new Set([...Object.keys(r.active || (r.turn ? { [r.turn]: 1 } : {})), ...(WG?.busy?.(r) || [])])], modName: r.people.find((p) => p.id === r.mod)?.name || null, scribe: undefined })
 setInterval(() => { try {
-  for (const r of rooms.values()) if (r.status !== 'done' && (R.isChat(r) ? R.chatTick(r) : R.tick(r))) { save(r); bump(r); pushOrca(r) }
+  for (const r of rooms.values()) if (r.status !== 'done') {
+    const p = r.people.length === 1 ? r.people[0] : null
+    const m = directTurn(r,p), pending = m && (r.active?.[p.id] || r.queue?.includes(p.id))
+    if (R.isChat(r) ? R.chatTick(r) : R.tick(r)) {
+      if (pending && !r.active?.[p.id] && !r.queue?.includes(p.id) && p.error) m.crownDirectOutcome = {state:'failed', reason:'turn_expired'}
+      save(r); bump(r); pushOrca(r)
+    }
+  }
   for (const m of machines) if (m.ssh) {
     const need = [...rooms.values()].some((r) => (r.status !== 'done' || Date.now() - r.endedAt < 120000) && r.people.some((p) => p.machine === m.id && ['invited', 'joined', 'absent'].includes(p.state)))
     if (need) tunnel(m); else { const c = tunnels.get(m.id); if (c) { tunnels.delete(m.id); savePids(); c.kill() } }
@@ -632,7 +650,7 @@ http.createServer(async (q, s) => {
       if (r.people[0].machine === GEMINI_AGENT) assertGeminiRoom(r.id)
       R.chatTell(r, text)
       const m = r.messages.at(-1)
-      m.crownDirectId = requestId; m.crownDirectTarget = participantId
+      m.crownDirectId = requestId; m.crownDirectTarget = participantId; m.crownDirectOutcome = {state:'registered'}
       save(r); bump(r)
       return send({ ok: true, requestId, roomId: r.id, participantId, messageN: m.n })
     }
@@ -711,14 +729,18 @@ http.createServer(async (q, s) => {
       if (!m) return send({ ok: false }); m.chosen = promptsOf(m.text).indexOf(want); save(r); bump(r); return send({ ok: true, n: m.n }) } // 카드에 답한 뒤 피클이 한 말
     if (q.method === 'POST' && ['say', 'pass', 'leave', 'reach'].includes(act)) {
       if (body.req && body.req === p.lastReq) return send({ ok: true }) // 응답이 사라져 다시 온 같은 요청
+      const direct = directObserved(r,p)
       if (R.isChat(r)) { if (act === 'reach') throw bad('대화방에는 진행자가 없습니다'); act === 'say' ? R.chatSay(r, p, body.text || '') : act === 'pass' ? R.chatPass(r, p) : R.chatLeave(r, p); if (act === 'say' && PROGRAMS.has(p.machine)) keepSrc(r, body.src); pushOrca(r) }
       else if (act === 'say') R.say(r, p, body.text || ''); else R[act](r, p)
+      if (direct && act === 'say') direct.crownDirectOutcome = {state:'answered', replyN:r.messages.at(-1).n}
+      else if (direct && ['pass','leave'].includes(act)) direct.crownDirectOutcome = {state:'failed', reason:act === 'pass' ? 'participant_passed' : 'participant_left'}
       p.lastReq = body.req; save(r); bump(r); return send({ ok: true })
     }
     if (q.method === 'GET' && act === 'wait') {
       p.waitAt = Date.now(); R.isChat(r) ? R.chatJoin(r, p) : R.join(r, p); save(r); bump(r); pushOrca(r)
       let done = false
-      const w = { r, p, check() { if (done) return; if (p.machine === GEMINI_AGENT && !activeGeminiSeat(r,p)) return end({state:'done'}); const x = R.isChat(r) ? R.chatWaitFor(r, p) : R.waitFor(r, p); if (x.state === 'turn' && [GEMINI_AGENT,MUSE].includes(p.machine)) { x.turnId = `${r.id}:${p.id}:${p.seen || 0}`; if(p.machine===MUSE) x.firstMessageAt=r.messages.slice(p.seen||0).find(m=>m.kind!=='note'&&m.kind!=='card'&&m.by!==p.id)?.at||null; } if (x.state !== 'wait') end(x) } }
+      const w = { r, p, check() { if (done) return; if (p.machine === GEMINI_AGENT && !activeGeminiSeat(r,p)) return end({state:'done'}); const x = R.isChat(r) ? R.chatWaitFor(r, p) : R.waitFor(r, p); if (x.state === 'turn') { const dm = directTurn(r,p); if (dm && p.seen < dm.n && p.given >= dm.n) dm.crownDirectOutcome = {state:'awaiting_reply'} }
+      if (x.state === 'turn' && [GEMINI_AGENT,MUSE].includes(p.machine)) { x.turnId = `${r.id}:${p.id}:${p.seen || 0}`; if(p.machine===MUSE) x.firstMessageAt=r.messages.slice(p.seen||0).find(m=>m.kind!=='note'&&m.kind!=='card'&&m.by!==p.id)?.at||null; } if (x.state !== 'wait') end(x) } }
       const end = (x) => { done = true; waiters.delete(w); clearTimeout(t); save(r); send(x) }
       const t = setTimeout(() => end({ state: 'wait' }), 25000); s.on('close', () => { if (!done) { done = true; waiters.delete(w); clearTimeout(t) } })
       waiters.add(w); return w.check()
