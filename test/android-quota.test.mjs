@@ -48,3 +48,9 @@ test('ADB transport refuses unauthorized, network, or other foreground apps, no 
  await assert.rejects(adbTransport('SER',{run}).dump('bird'),/foreground/)
  assert.ok(!calls.some(a=>a.includes('uiautomator')||a.includes('input')))
 })
+test('Android label nested in clickable settings list item is navigated safely',async()=>{
+ const menu='<hierarchy><node package="com.naver.nep" text="설정" enabled="true" clickable="false" bounds="[0,0][200,400]"><node package="com.naver.nep" text="" enabled="true" clickable="true" bounds="[0,20][200,90]"><node package="com.naver.nep" text="사용량·저장 공간" enabled="true" clickable="false" bounds="[10,30][150,70]" /></node></node></hierarchy>'
+ const pages=[bird,menu,bird],taps=[]
+ const w=await collectAndroid({provider:'bird',transport:{dump:async()=>pages.shift(),back:async()=>{},tap:async(...args)=>taps.push(args)},refresh:true,now:()=>now,wait:async()=>{}})
+ assert.equal(w.remaining,100);assert.deepEqual(taps,[['bird',80,50]])
+})
