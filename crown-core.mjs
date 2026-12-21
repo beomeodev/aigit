@@ -51,7 +51,13 @@ function subscriptionView(value,now) {
   if(!value)return {state:'unknown',observedAt:null}
   return {state:value.observedAt<=now&&now-value.observedAt<FRESH_MS?value.state:'stale',observedAt:value.observedAt,reason:SUB_REASONS.has(value.reason)?value.reason:null}
 }
-function validSubscription(v){return plain(v)&&['verified','blocked'].includes(v.state)&&Number.isSafeInteger(v.observedAt)&&v.observedAt>0}
+function validSubscription(v){return plain(v)&&['verified','blocked'].includes(v.state)&&Number.isSafeInteger(v.observedAt)&&v.observedAt>0&&(v.windows===undefined||Array.isArray(v.windows)&&v.windows.length<=50&&v.windows.every(validWindow))&&(v.observationStale===undefined||typeof v.observationStale==='boolean')}
+function displayQuota(s,id,pool,now){
+ const sub=s.subscriptions?.[id]
+ if(sub?.state!=='blocked'||!sub.windows?.length)return quotaView(s.quotas[pool],now)
+ const q=quotaView(sub.windows,now)
+ return sub.observationStale?{state:'stale',remaining:null,windows:q.windows.map(w=>({...w,fresh:false}))}:q
+}
 function readState(file) {
   if(!fs.existsSync(file)) return {version:1,quotas:{},tasks:[]}
   const s=JSON.parse(fs.readFileSync(file,'utf8'))
@@ -145,7 +151,7 @@ export function crownCore({file,rooms,dispatch,now=Date.now}) {
     return agents
   }
   return {
-    usage() { const s=load(); return Object.entries(PROVIDERS).map(([id,d])=>({id,name:d.name,pool:d.pool||id,quota:quotaView(s.quotas[d.pool||id],now()),subscription:subscriptionView(s.subscriptions?.[id],now())})) },
+    usage() { const s=load(); return Object.entries(PROVIDERS).map(([id,d])=>({id,name:d.name,pool:d.pool||id,quota:displayQuota(s,id,d.pool||id,now()),subscription:subscriptionView(s.subscriptions?.[id],now())})) },
     snapshot(machines,controllerId) { const s=load();return {agents:publicAgents(context(s,machines,controllerId)),tasks:s.tasks.filter(t=>!controllerId||t.controllerId===controllerId).map(({text,history,...t})=>({...t,preview:text.slice(0,100)}))} },
     show(id,controllerId) { const s=load(),t=copy(task(s,id,controllerId));if(t.reply){const m=rooms.get(t.reply.room)?.messages.find(m=>m.n===t.reply?.n&&m.by===t.target?.pid&&m.kind==='talk');t.result=m?.text||null}return t },
     create({category,text,request_id},machines,controllerId,workflow) {
@@ -184,12 +190,14 @@ export function crownCore({file,rooms,dispatch,now=Date.now}) {
       if(windows!==null&&(!Array.isArray(windows)||!windows.length||windows.length>50||!windows.every(w=>validWindow(w)&&w.source===source)))throw err('구독 한도 형식 미확인')
       const s=load(),at=now()
       s.subscriptions??={}
-      const verified=windows&&windows.every(w=>!w.denied&&w.remaining>0)
-      s.subscriptions[provider]={state:verified?'verified':'blocked',observedAt:at,reason:verified?null:SUB_REASONS.has(reason)?reason:windows?'quota_exhausted':'probe_failed'}
+      const verified=!reason&&windows&&windows.every(w=>!w.denied&&w.remaining>0)
+      const prior=s.subscriptions[provider]?.windows||s.quotas[pool]||[]
+      const observed=windows||prior.filter(w=>w.source===source)
+      s.subscriptions[provider]={state:verified?'verified':'blocked',observedAt:at,reason:verified?null:SUB_REASONS.has(reason)?reason:windows?'quota_exhausted':'probe_failed',windows:observed,observationStale:!windows}
       // Failed checks must never leave an old positive observation usable.
-      s.quotas[pool]=windows||[]
+      s.quotas[pool]=verified?windows:[]
       persist(file,s)
-      return {provider,subscription:subscriptionView(s.subscriptions[provider],at),quota:quotaView(s.quotas[pool],at)}
+      return {provider,subscription:subscriptionView(s.subscriptions[provider],at),quota:displayQuota(s,provider,pool,at)}
     },
     send({id,target,room,allowUnknown=false},machines,controllerId,workflowId) {
       const s=load(),t=task(s,id,controllerId);if(t.workflowId!==workflowId)throw err('워크플로우 작업은 워크플로우 엔진만 전송합니다.',403);if(t.state!=='draft')throw err('초안 상태 작업만 전송할 수 있습니다. 자동 재전송하지 않습니다.',409)
