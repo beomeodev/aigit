@@ -25,3 +25,11 @@ test('F43 owner display observation only, persists and expires, rejects raw unkn
  assert.equal(input[0].quota.windows.length,0)
  at+=31*60000;assert.equal(pickleObservation(home,()=>at).merge(input)[0].quota.windows[0].fresh,false)
 })
+
+test('F43 quota-only listener consumes usage events without sending messages',async()=>{
+ const {collectPickleQuota}=await import('../pickle-quota.mjs')
+ const published=[],client={async *events(){yield {event:'chat',data:{text:'private'}};yield event(credit);yield event({...credit,remaining:100})}}
+ assert.equal(await collectPickleQuota(client,{once:true,publish:async w=>published.push(w),now:()=>now}),1)
+ assert.equal(published[0].remaining,75)
+ assert.equal(await collectPickleQuota({async *events(){yield {event:'chat',data:{}}}},{publish:async()=>assert.fail(),now:()=>now}),0)
+})
