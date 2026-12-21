@@ -82,3 +82,14 @@ test('F41 subscription observations are separate from manual quota, persist and 
  assert.equal(c.usage().find(a=>a.id==='antigravity').quota.remaining,null)
  assert.throws(()=>c.subscriptionQuota('antigravity',[{...windows[0],source:'manual'}]))
 })
+
+test('F41 blocked real observations stay display-only; transient failures preserve stale evidence',t=>{
+ const {c,now,opts,advance}=fixture(t),rows=[{label:'codex/primary 300min',remaining:63,observedAt:now(),resetAt:null,source:'codex-rpc',denied:false}];
+ const observation=c.subscriptionQuota('codex',rows,'paid_credits_unconfirmed');
+ assert.equal(observation.subscription.state,'blocked');assert.equal(observation.quota.windows[0].remaining,63);
+ assert.equal(crownCore(opts).usage().find(a=>a.id==='codex').quota.remaining,63);
+ assert.equal(c.snapshot([],null).agents.find(a=>a.id==='codex').quota.remaining,null);
+ advance(1000);c.subscriptionQuota('codex',null,'probe_failed');
+ const stale=c.usage().find(a=>a.id==='codex');
+ assert.equal(stale.quota.remaining,null);assert.equal(stale.quota.windows[0].fresh,false);assert.equal(stale.quota.windows[0].remaining,63);
+});
