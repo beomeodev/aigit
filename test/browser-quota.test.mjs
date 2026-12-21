@@ -17,3 +17,15 @@ test('Muse weekly date-only and independent extra token balance',()=>{
  assert.equal(parseQuotaPage('muse',muse.replace('20억개','20개'),now)[1].remainingTokens,20)
  assert.equal(mergeBrowserQuota([{id:'unknown'}],'/nonexistent',now)[0].id,'unknown')
 })
+
+test('Gemini and Muse parsers survive the exact Aside single-line transport',()=>{
+ const flattened=parseQuotaPage.toString().replace(/\n/g,' ');
+ const transported=new Function(`return (${flattened})`)();
+ assert.deepEqual(transported('gemini-agent',gem,now),parseQuotaPage('gemini-agent',gem,now));
+ assert.deepEqual(transported('muse',muse,now),parseQuotaPage('muse',muse,now));
+ const desktop='Pro\n사용량 한도\nPRO\n1분 전에 업데이트됨\n현재 사용량\n0% 사용됨\n오후 10:31에 초기화\n주간 한도\n12월 22일 오전 11:31에 초기화\n2% 사용됨\nAI Ultra(으)로 사용량 5배 늘리기\n사용량 설정\n추가 사용량';
+ const rows=transported('gemini-agent',desktop,Date.UTC(2026,11,21,10,12));
+ assert.deepEqual(rows.map(x=>x.remaining),[100,98]);
+ assert.deepEqual(rows.map(x=>x.resetAt),[Date.UTC(2026,11,21,13,31),Date.UTC(2026,11,22,2,31)]);
+ assert.equal(transported('gemini-agent',desktop.replace('0% 사용됨','0% 사용됨 10% 사용됨'),Date.UTC(2026,11,21,10,12)),null);
+});
