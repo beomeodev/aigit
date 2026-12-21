@@ -47,18 +47,19 @@ export function antigravityWindows(output,observedAt=Date.now()) {
   if(expected.size)throw Error('Antigravity 한도 일부 미확인')
   return windows
 }
-export async function verifySubscription(provider,bin,env=subscriptionEnv(),{observe=false}={}) {
+export async function verifySubscription(provider,bin,env=subscriptionEnv(),{observe=false,onObservation}={}) {
   if(!native(bin))throw Error('구독 검증 가능한 네이티브 CLI 필요')
   if(provider==='codex') {
     const config=codexSubscriptionConfig()
     const login=await probe(bin,[...config,'login','status'],env)
     if(login!=='Logged in using ChatGPT')throw Error('Codex ChatGPT 구독 인증 미확인')
-    return readCodexQuota({bin,env,config,subscriptionOnly:true})
+    return readCodexQuota({bin,env,config,subscriptionOnly:true,onObservation})
   }
   if(provider==='antigravity') {
     const login=await probe(bin,['login','--status'],env,{agy:true})
     if(!/^Signed in as [^\s()]+ \(Google OAuth\)\.$/.test(login))throw Error('Antigravity Google OAuth 인증 미확인')
     const windows=antigravityWindows(await probe(bin,['usage'],env,{agy:true}))
+    onObservation?.(windows)
     if(!observe&&windows.some(w=>w.remaining<=0))throw Error('Antigravity 구독 한도 소진')
     return windows
   }
