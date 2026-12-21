@@ -27,4 +27,4 @@ Mac verification commands (do not run on production until coordinated):
 - Same commands with `pickle` in place of `bird` if native events are unavailable; open “나의 피클” first. One collector per USB device; concurrent navigation is refused. If a prior process was forcibly killed, verify its PID is no longer active before removing its android-quota lock file. Do not disable lock/security or enable network debugging.
 - Personal phone used normally or kept locked will not provide continuous samples; use spare Android or wait for supported Bird web/API path. Revoke USB debugging authorization when not needed.
  
-Run isolated tests: `node --test test/android-quota.test.mjs test/pickle-quota.test.mjs test/crown.test.mjs` (20 passed; fixtures only). Actual device layout and events have not been verified. AIGIT usage route excludes Dots only, not chat/presence/agent registry.
+Run isolated tests: `node --test test/android-quota.test.mjs test/pickle-quota.test.mjs test/crown.test.mjs` (21 passed; fixtures only). Actual device layout and events have not been verified. AIGIT usage route excludes Dots only, not chat/presence/agent registry.
