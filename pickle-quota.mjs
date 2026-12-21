@@ -26,3 +26,15 @@ export function pickleObservation(home,now=Date.now){
   merge(agents){const w=read();if(!w)return agents;return agents.map(a=>a.id!=='pickle'?a:{...a,quota:{windows:[{...w,fresh:now()-w.observedAt<30*60000&&w.resetAt>now()}]}})}
  }
 }
+
+// Consume only authenticated usage events, never request a chat turn. On a
+// timeout after observing an event, retain the count; no initial snapshot assumed.
+export async function collectPickleQuota(client,{signal,once=false,publish,now=Date.now}={}){
+ let count=0
+ try{for await(const event of client.events({signal})){
+  if(signal?.aborted)break
+  const w=pickleWindow(event,now());if(!w)continue
+  await publish(w);count++;if(once)break
+ }}catch(e){if(!signal?.aborted)throw e}
+ return count
+}
