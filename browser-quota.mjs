@@ -1,5 +1,5 @@
-// F43: read an explicitly bound, already-open settings tab. No navigation, click,
-// account login, prompt, or automatic purchase. Fail closed on ambiguous screen.
+// F43: read or refresh an explicitly bound, already-open settings tab.
+// Never navigate the agent chat tab or login, prompt, or purchase. Fail closed on ambiguity.
 import fs from 'node:fs'
 import path from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -80,10 +80,22 @@ export function quotaPageText(id,doc=document){
  return root.innerText;
 }
 
-async function readTab(id,b,repl,now){
- const origin=ORIGINS[id];if(!origin||!idOK(b.targetId))return null
- const arg=JSON.stringify({id,now,target:b.targetId,route:b.route,origin})
- return repl.run(`const a=${arg}; const safe=u=>{try{const p=new URL(u);return p.origin===a.origin&&!p.username&&!p.password?p.origin+p.pathname:null}catch{return null}}; const ts=await listBrowserTabs();const t=ts.filter(x=>x.targetId===a.target&&safe(x.url)===a.route);if(t.length!==1||!ts.some(x=>x.targetId!==a.target&&safe(x.url)))return null;const tab=await attachBrowserTab(a.target);if(safe(tab.url())!==a.route)return null;return await tab.evaluate(({id,now})=>{const text=(${quotaPageText})(id);return text===null?null:(${parseQuotaPage})(id,text,now)},{id:a.id,now:a.now})`)
+async function readTab(id,b,repl,now,refresh=false){
+ const origin=ORIGINS[id];if(!origin||!idOK(b.targetId))return null;
+ if(refresh&&b.route!==(id==='muse'?'https://muse.ai/':'https://gemini.google.com/usage'))return null;
+ const arg=JSON.stringify({id,now,target:b.targetId,route:b.route,origin,refresh});
+ return repl.run(`const a=${arg}; const safe=u=>{try{const p=new URL(u);return p.origin===a.origin&&!p.username&&!p.password?p.origin+p.pathname:null}catch{return null}}; const ts=await listBrowserTabs();const t=ts.filter(x=>x.targetId===a.target&&safe(x.url)===a.route);if(t.length!==1||!ts.some(x=>x.targetId!==a.target&&safe(x.url)))return null;const tab=await attachBrowserTab(a.target);if(safe(tab.url())!==a.route)return null;
+ const read=()=>tab.evaluate(({id,now})=>{const text=(${quotaPageText})(id);return text===null?null:(${parseQuotaPage})(id,text,now)},{id:a.id,now:a.now});
+ if(!a.refresh)return await read();
+ const before=await tab.evaluate(()=>{const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};const drafts=[...document.querySelectorAll('textarea,[contenteditable="true"]')].filter(vis).some(e=>String(e.value??e.textContent??'').trim());const busy=[...document.querySelectorAll('button,[role="button"]')].filter(vis).some(e=>/^(?:응답 중지|생성 중지|Stop(?: response| generating)?)$/i.test(e.getAttribute('aria-label')||e.innerText||''));return drafts||busy?null:performance.timeOrigin});
+ if(typeof before!=='number'||safe(tab.url())!==a.route)return null;
+ await tab.goto(tab.url());
+ let reloaded=false;for(let i=0;i<16;i++){if(safe(tab.url())!==a.route)return null;if(await tab.evaluate(()=>performance.timeOrigin)>before){reloaded=true;break}await sleep(500)}if(!reloaded)return null;
+ if(a.id==='muse'){
+  const settings=tab.getByRole('button',{name:'설정',exact:true});let opened=false;for(let i=0;i<16;i++){if(safe(tab.url())!==a.route)return null;if(await settings.count()===1){await settings.click();opened=true;break}await sleep(500)}if(!opened)return null;
+  let selected=false;for(let i=0;i<12;i++){if(safe(tab.url())!==a.route)return null;selected=await tab.evaluate(()=>{const items=[...document.querySelectorAll('*')].filter(e=>e.children.length===0&&e.textContent.trim()==='설정'&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0);if(items.length!==1)return false;items[0].click();return true});if(selected)break;await sleep(500)}if(!selected)return null;
+ }
+ for(let i=0;i<16;i++){if(safe(tab.url())!==a.route)return null;const rows=await read();if(rows)return rows;await sleep(500)}return null;`,60000);
 }
 export function browserQuotaCollector(id,repl,{home=HOME,now=Date.now}={}){
  let last=0,inflight=false
@@ -91,7 +103,7 @@ export function browserQuotaCollector(id,repl,{home=HOME,now=Date.now}={}){
   const at=now(),b=quotaBinding(id,home)
   if(!b||inflight||at-last<15*60000)return false
   last=at;inflight=true
-  try{const rows=await readTab(id,b,repl,at);if(!validate(id,rows,now()))return false;const file=files(home,id);try{const old=JSON.parse(fs.readFileSync(file,'utf8'));const evidence=rs=>JSON.stringify(rs.map(({observedAt,...w})=>w));if(validate(id,old,now())&&evidence(old)===evidence(rows))return false}catch{}write(file,rows);return true}catch{return false}finally{inflight=false}
+  try{const rows=await readTab(id,b,repl,at,true);if(!validate(id,rows,now()))return false;write(files(home,id),rows);return true}catch{return false}finally{inflight=false}
  }
 }
 export function mergeBrowserQuota(agents,home=HOME,now=Date.now()){
@@ -101,6 +113,7 @@ async function main(){
  const [action,id,target]=process.argv.slice(2),{AsideRepl}=await import('./gemini-agent-bridge.mjs'),repl=new AsideRepl()
  try{
   if(action==='list'){console.log(JSON.stringify(await repl.run("return (await listBrowserTabs()).filter(t=>['https://gemini.google.com','https://muse.ai'].some(o=>{try{return new URL(t.url).origin===o}catch{return false}})).map(t=>({targetId:t.targetId,origin:new URL(t.url).origin,path:new URL(t.url).pathname}))"),null,2));return}
+  if(action==='refresh'&&Object.hasOwn(ORIGINS,id)&&!target){const b=quotaBinding(id);if(!b)throw Error('binding');const rows=await readTab(id,b,repl,Date.now(),true);if(!validate(id,rows,Date.now()))throw Error('quota');write(files(HOME,id),rows);console.log(JSON.stringify(rows,null,2));return}
   if(action!=='bind'||!Object.hasOwn(ORIGINS,id)||!idOK(target))throw Error('usage')
   const tabs=await repl.run(`return (await listBrowserTabs()).filter(t=>t.targetId===${JSON.stringify(target)}).map(t=>({targetId:t.targetId,url:t.url}))`)
   const r=tabs?.length===1&&route(id,tabs[0].url);if(!r)throw Error('tab')
