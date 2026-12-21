@@ -15,13 +15,18 @@ const decode=s=>s.replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g,x=>{c
 function nodes(xml,provider){
  const spec=specs[provider]
  if(!spec||typeof xml!=='string'||xml.length>2_000_000||!xml.includes('<hierarchy')||!xml.includes('</hierarchy>')||/<!DOCTYPE|<!ENTITY/i.test(xml))return null
- const rows=[]
- for(const hit of xml.matchAll(/<node\b[^>]*>/g)){
+ const rows=[],stack=[]
+ for(const hit of xml.matchAll(/<node\b[^>]*>|<\/node>/g)){
+  if(hit[0]==='</node>'){stack.pop();continue}
   const a=Object.fromEntries([...hit[0].matchAll(/([\w-]+)="([^"]*)"/g)].map(m=>[m[1],decode(m[2])]))
-  if(a.package!==spec.package)continue
   const labels=[...new Set([a.text,a['content-desc']].filter(Boolean).map(normalize).filter(Boolean))]
   const bounds=(a.bounds||'').match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number)
-  if(bounds&&bounds[2]>bounds[0]&&bounds[3]>bounds[1])rows.push({labels,bounds,clickable:a.clickable==='true',enabled:a.enabled==='true'})
+  let row=null
+  if(a.package===spec.package&&bounds&&bounds[2]>bounds[0]&&bounds[3]>bounds[1]){
+   row={labels,bounds,clickable:a.clickable==='true',enabled:a.enabled==='true',parent:stack.at(-1)||null}
+   rows.push(row)
+  }
+  if(!hit[0].endsWith('/>'))stack.push(row)
  }
  return rows.length?rows:null
 }
@@ -43,9 +48,20 @@ export function parseAndroidQuota(provider,xml,at=Date.now()){
 function navTarget(provider,xml){
  const rows=nodes(xml,provider)
  if(!rows)return null
- const hits=rows.filter(r=>r.enabled&&r.clickable&&r.labels.some(v=>specs[provider].nav.test(v)))
- if(hits.length!==1)return null
- const [x,y,x2,y2]=hits[0].bounds
+ const hits=new Map()
+ for(const r of rows.filter(r=>r.enabled&&r.labels.some(v=>specs[provider].nav.test(v)))){
+  let target=r
+  while(target&&!target.clickable)target=target.parent
+  if(!target?.enabled)continue
+  // A standard Android list item often has a non-clickable text child.
+  // Tap the exact visible label's center, not an arbitrary ancestor center.
+  const [x,y,x2,y2]=r.bounds,[tx,ty,tx2,ty2]=target.bounds
+  if(x<tx||y<ty||x2>tx2||y2>ty2)continue
+  const prev=hits.get(target)
+  if(!prev||(x2-x)*(y2-y)<(prev[2]-prev[0])*(prev[3]-prev[1]))hits.set(target,r.bounds)
+ }
+ if(hits.size!==1)return null
+ const [x,y,x2,y2]=hits.values().next().value
  return [Math.floor((x+x2)/2),Math.floor((y+y2)/2)]
 }
 function valid(provider,w,at){return w&&Object.keys(w).sort().join(',')==='denied,label,observedAt,remaining,resetAt,source'&&w.label==='일간'&&w.source===provider+'-android'&&pct(w.remaining)&&w.denied===(w.remaining===0)&&Number.isSafeInteger(w.observedAt)&&w.observedAt>0&&w.observedAt<=at&&w.resetAt===nextDailyReset(w.observedAt)}
