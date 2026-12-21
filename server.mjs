@@ -21,6 +21,7 @@ import { readCodexQuota } from './crown-quota.mjs'
 import { verifySubscription, subscriptionFailureReason } from './subscription-guard.mjs'
 import {mergeBrowserQuota} from './browser-quota.mjs'
 import {pickleObservation} from './pickle-quota.mjs'
+import {androidObservation} from './android-quota.mjs'
 import {asideWatchdog} from './aside-recovery.mjs'
 import {recordBridgeOutcome,latestBridgeOutcomes} from './availability-evidence.mjs'
 import { available as availableTools } from './tool-bridge.mjs'
@@ -32,7 +33,7 @@ import { NAME as PICKLE_SLACK_NAME } from './pickle-slack-common.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
-const pickleQuota=pickleObservation(HOME)
+const pickleQuota=pickleObservation(HOME),androidQuota=androidObservation(HOME)
 const TF = path.join(HOME, 'owner.token')
 const readTok = () => { try { return fs.readFileSync(TF, 'utf8').trim() } catch { return '' } }
 const OWNER = /^[0-9a-f]{48}$/.test(readTok()) ? readTok() : R.rid(24)
@@ -480,7 +481,7 @@ http.createServer(async (q, s) => {
     if (seg[1] === 'crown-usage') {
       if(!isOwner) throw bad('권한 없음',403)
       if(q.method!=='GET'||seg.length!==2) throw bad('없는 한도 조회 동작',404)
-      return send({agents:mergeBrowserQuota(pickleQuota.merge(crown.usage()),HOME)})
+      return send({agents:mergeBrowserQuota(androidQuota.merge(pickleQuota.merge(crown.usage())),HOME).filter(a=>a.id!=='dots')})
     }
     if(seg[1]==='availability-evidence'){
       if(!isOwner||q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1')throw bad('권한 없음',403)
