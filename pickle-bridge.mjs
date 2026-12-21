@@ -10,7 +10,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { PickleClient } from './vendor/openpickle/src/index.ts'
-import { pickleWindow } from './pickle-quota.mjs'
+import { pickleWindow, collectPickleQuota } from './pickle-quota.mjs'
 import { ownerName } from './settings.mjs'
 
 const HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk')
@@ -426,12 +426,36 @@ async function answer(pc, a) {
   }
   watchCards(pc)
 }
-async function run() {
+function claimBridge(){
   fs.mkdirSync(HOME, { recursive: true, mode: 0o700 })
-  try { const old = Number(fs.readFileSync(LOCK, 'utf8')); if (old && old !== process.pid) { process.kill(old, 0); throw new Error(`이미 돌고 있습니다(pid ${old})`) } } catch (e) { if (e.message.startsWith('이미')) throw e }
-  fs.writeFileSync(LOCK, String(process.pid), { mode: 0o600 })
+  // Native chat bridge and quota-only stream share the same rotating session.
+  // Refuse concurrent processes; use exclusive create after a stale PID check.
+  try { const old = Number(fs.readFileSync(LOCK, 'utf8')); if(!Number.isSafeInteger(old)||old<=0)throw Error('invalid_bridge_lock');try{process.kill(old,0);throw Error('이미 돌고 있습니다')}catch(e){if(e.code!=='ESRCH')throw e};fs.unlinkSync(LOCK) } catch(e){if(e.code!=='ENOENT')throw e}
+  fs.writeFileSync(LOCK, String(process.pid), { mode: 0o600,flag:'wx' })
   process.on('exit', () => { try { if (fs.readFileSync(LOCK, 'utf8') === String(process.pid)) fs.unlinkSync(LOCK) } catch {} })
   for (const g of ['SIGTERM', 'SIGINT']) process.on(g, () => process.exit(0))
+}
+async function quotaOnly(once){
+  claimBridge()
+  if(process.env.PICKLE_FAKE==='1')throw Error('quota_fake_disabled')
+  const pc=client()
+  // GET /api/events only, no startSession/sendMessage or chat room needed.
+  // Reconnect periodically for any provider-sent initial snapshot. Missing
+  // events are not inferred usage; old observations expire normally.
+  do {
+    let count=0
+    try{
+      count=await collectPickleQuota(pc,{signal:AbortSignal.timeout(once?30000:15*60000),once,publish:async w=>{await api('POST','/api/pickle-quota',{body:w});console.log(JSON.stringify(w))}})
+    }catch(e){
+      if(/session_not_found|unauthenticated/.test(String(e?.detail||e?.message)))throw Error('피클 로그인 재확인 필요')
+      if(once&&e.name!=='TimeoutError'&&e.name!=='AbortError')throw Error('피클 한도 조회 실패')
+    }
+    if(once){if(!count){console.error('피클 사용량 이벤트 미수신');process.exitCode=1}return}
+    await sleep(30000)
+  }while(true)
+}
+async function run() {
+  claimBridge()
   const pc = client()
   const sy = await pc.sync()   // 로그인 확인(실패하면 여기서 멈춤)
   ROOM ||= (sy.rooms || []).find((x) => x.kind === 'character')?.room_id
@@ -462,7 +486,7 @@ async function status() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const cmd = process.argv[2]
-  const go = { login, run, status }[cmd]
-  if (!go) { console.log('쓰기: aigit connect pickle | run | status'); process.exit(1) }
+  const go = { login, run, status, "quota-check":()=>quotaOnly(true), "quota-run":()=>quotaOnly(false) }[cmd]
+  if (!go) { console.log('쓰기: aigit connect pickle | run | status | quota-check | quota-run'); process.exit(1) }
   go().catch((e) => { console.error('오류:', e.message); process.exit(1) })
 }
