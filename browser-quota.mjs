@@ -40,9 +40,10 @@ export function parseQuotaPage(id,raw,now){
   return u!==null&&v!==null&&r&&q?[win('5시간',u,r),win('주간',v,q)]:null;
  }
  if(id==='muse'){
-  if(one(/^일반$/)<0||one(/^사용량$/)<0)return null;
+  const usage=one(/^사용량$/),general=lines.map((line,i)=>line==='일반'?i:-1).filter(i=>i>=0);
+  if(usage<0||general.length<1||general.length>2||general.some(i=>i>=usage))return null;
   const a=one(/^(?:무료 요금제|Power|Max|파워|맥스)(?:\s.*)?$/),b=one(/^추가 토큰(?:\s.*)?$/);
-  if(a<0)return null;
+  if(a<=usage||b>=0&&b<=a)return null;
   const first=lines.slice(a,b>a?b:a+6).join(' '),u=percent(first),m=[...first.matchAll(/(\d{1,2})월\s*(\d{1,2})일에\s*주간 한도가 재설정됩니다/g)];
   if(u===null||m.length!==1)return null;
   const d=dateLabel(Number(m[0][1]),Number(m[0][2]));if(!d)return null;
@@ -64,10 +65,25 @@ function validate(id,rows,now){
  const labels=id==='muse'?['주간','추가 토큰']:['5시간','주간']
  return new Set(rows.map(w=>w?.label)).size===rows.length&&rows.every(w=>w&&labels.includes(w.label)&&w.source===(id==='muse'?'muse-web':'gemini-web')&&Number.isFinite(w.remaining)&&w.remaining>=0&&w.remaining<=100&&Number.isSafeInteger(w.observedAt)&&w.observedAt>0&&w.observedAt<=now&&typeof w.denied==='boolean'&&(w.resetAt===null||Number.isSafeInteger(w.resetAt)&&w.resetAt>w.observedAt)&&(!Object.hasOwn(w,'resetDate')||id==='muse'&&w.label==='주간'&&/^\d{4}-\d{2}-\d{2}$/.test(w.resetDate))&&(!Object.hasOwn(w,'remainingTokens')||id==='muse'&&w.label==='추가 토큰'&&Number.isSafeInteger(w.remainingTokens)&&w.remainingTokens>=0))&& (id==='muse'?rows.some(w=>w.label==='주간'):rows.length===2)
 }
+// Muse renders its settings as a modal over an otherwise interactive chat page.
+// Read only the unique visible modal, never the background conversation/composer.
+// Keep explicit semicolons for Aside's single-line transport.
+export function quotaPageText(id,doc=document){
+ const visible=e=>{const r=e.getBoundingClientRect(),s=doc.defaultView?.getComputedStyle(e);return r.width>0&&r.height>0&&s?.visibility!=='hidden'&&s?.display!=='none'&&!e.closest('[aria-hidden="true"]')};
+ let root=doc.body;
+ if(id==='muse'){
+  const dialogs=[...doc.querySelectorAll('dialog,[role="dialog"]')].filter(visible);
+  if(dialogs.length!==1)return null;
+  root=dialogs[0];
+ }else if(id!=='gemini-agent')return null;
+ if(!root||[...root.querySelectorAll('textarea,[contenteditable="true"]')].some(visible))return null;
+ return root.innerText;
+}
+
 async function readTab(id,b,repl,now){
  const origin=ORIGINS[id];if(!origin||!idOK(b.targetId))return null
  const arg=JSON.stringify({id,now,target:b.targetId,route:b.route,origin})
- return repl.run(`const a=${arg}; const safe=u=>{try{const p=new URL(u);return p.origin===a.origin&&!p.username&&!p.password?p.origin+p.pathname:null}catch{return null}}; const ts=await listBrowserTabs();const t=ts.filter(x=>x.targetId===a.target&&safe(x.url)===a.route);if(t.length!==1||!ts.some(x=>x.targetId!==a.target&&safe(x.url)))return null;const tab=await attachBrowserTab(a.target);if(safe(tab.url())!==a.route)return null;return await tab.evaluate(({id,now})=>{const visible=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};if([...document.querySelectorAll('textarea,[contenteditable="true"]')].some(visible))return null;return (${parseQuotaPage})(id,document.body.innerText,now)},{id:a.id,now:a.now})`)
+ return repl.run(`const a=${arg}; const safe=u=>{try{const p=new URL(u);return p.origin===a.origin&&!p.username&&!p.password?p.origin+p.pathname:null}catch{return null}}; const ts=await listBrowserTabs();const t=ts.filter(x=>x.targetId===a.target&&safe(x.url)===a.route);if(t.length!==1||!ts.some(x=>x.targetId!==a.target&&safe(x.url)))return null;const tab=await attachBrowserTab(a.target);if(safe(tab.url())!==a.route)return null;return await tab.evaluate(({id,now})=>{const text=(${quotaPageText})(id);return text===null?null:(${parseQuotaPage})(id,text,now)},{id:a.id,now:a.now})`)
 }
 export function browserQuotaCollector(id,repl,{home=HOME,now=Date.now}={}){
  let last=0,inflight=false
