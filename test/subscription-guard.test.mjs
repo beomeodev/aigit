@@ -88,3 +88,11 @@ test('subscription diagnostics are fixed safe codes, not raw account or CLI data
  assert.equal(subscriptionFailureReason(Error('private user@example.com token')),'probe_failed');
  assert.equal(subscriptionFailureReason(null,false),'cli_missing');
 });
+
+test('F41 blocked Codex guard still emits authenticated observation but never authorizes a model turn',{skip:process.platform==='win32'},async t=>{
+ const result=base();delete result.rateLimits.credits;
+ const {bin}=fake(t,`const a=process.argv.slice(2);if(a.includes('login')){console.log('Logged in using ChatGPT');process.exit(0)};require('node:readline').createInterface({input:process.stdin}).on('line',l=>{const m=JSON.parse(l);if(m.id===0)console.log(JSON.stringify({id:0,result:{}}));if(m.id===2)console.log(JSON.stringify({id:2,result:{account:{type:'chatgpt',planType:'plus'},requiresOpenaiAuth:true}}));if(m.id===1)console.log(JSON.stringify({id:1,result:${JSON.stringify(result)}}))})`);
+ let observed;
+ await assert.rejects(verifySubscription('codex',bin,undefined,{onObservation:rows=>{observed=rows}}),/추가 크레딧/);
+ assert.deepEqual(observed.map(w=>w.remaining),[90,80]);
+});
