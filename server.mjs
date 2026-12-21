@@ -458,7 +458,7 @@ http.createServer(async (q, s) => {
           try{
             const bin=availableTools().find(t=>t.tool===provider)?.bin
             let windows=null,reason=bin?null:'cli_missing'
-            try{if(bin)windows=await verifySubscription(provider,bin,undefined,{observe:true})}catch(e){reason=subscriptionFailureReason(e)}
+            try{if(bin)windows=await verifySubscription(provider,bin,undefined,{onObservation:rows=>{windows=rows}})}catch(e){reason=subscriptionFailureReason(e)}
             return send(crown.subscriptionQuota(provider,windows,reason))
           }finally{crownQuotaBusy=false}
         }
