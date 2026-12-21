@@ -49,7 +49,7 @@ export function assertCodexSubscription(result) {
   const windows=codexWindows(result)
   if(windows.some(w=>w.denied||w.remaining<=0))throw Error('Codex 구독 한도 소진')
 }
-export async function readCodexQuota({bin,timeout=15000,now=Date.now,env,config=[],subscriptionOnly=false}={}) {
+export async function readCodexQuota({bin,timeout=15000,now=Date.now,env,config=[],subscriptionOnly=false,onObservation}={}) {
   const exe=bin||findBin('codex')
   return new Promise((resolve,reject)=>{
     const p=spawn(exe,[...config,'app-server'],{cwd:os.tmpdir(),env,stdio:['pipe','pipe','ignore'],windowsHide:true}),rl=readline.createInterface({input:p.stdout,crlfDelay:Infinity})
@@ -69,7 +69,7 @@ export async function readCodexQuota({bin,timeout=15000,now=Date.now,env,config=
         if(m.error||a?.type!=='chatgpt'||!['plus','pro','prolite','promax','go'].includes(a.planType)||m.result.requiresOpenaiAuth!==true)return finish(Error('Codex 개인 구독 계정 미확인'))
         stage=2;send({id:1,method:'account/rateLimits/read'});return
       }
-      if(m.id===1&&stage===(subscriptionOnly?2:1)){if(m.error||!m.result)return finish(Error('Codex 한도 조회 실패; 로그인 및 버전 확인 필요'));try{if(subscriptionOnly)assertCodexSubscription(m.result);finish(null,codexWindows(m.result,now()))}catch(e){finish(e)}}
+      if(m.id===1&&stage===(subscriptionOnly?2:1)){if(m.error||!m.result)return finish(Error('Codex 한도 조회 실패; 로그인 및 버전 확인 필요'));try{const windows=codexWindows(m.result,now());if(subscriptionOnly){onObservation?.(windows);assertCodexSubscription(m.result)}finish(null,windows)}catch(e){finish(e)}}
     })
     send({id:0,method:'initialize',params:{clientInfo:{name:'crown_local',title:'CROWN Local',version:'0.1.0'}}})
   })
