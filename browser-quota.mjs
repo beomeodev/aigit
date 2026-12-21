@@ -14,49 +14,51 @@ export function quotaBinding(id,home=HOME){
  try{const b=JSON.parse(fs.readFileSync(bindFile(home,id),'utf8'));return idOK(b.targetId)&&route(id,b.route)===b.route?b:null}catch{return null}
 }
 // Self-contained function runs inside the settings page; raw page text never leaves the page.
+// Keep explicit semicolons: AsideRepl.run replaces source newlines with spaces.
 export function parseQuotaPage(id,raw,now){
- const lines=String(raw||'').split(/\n/).map(s=>s.replace(/\s+/g,' ').trim()).filter(Boolean)
- if(lines.length>400)return null
- const one=re=>{const a=lines.map((s,i)=>re.test(s)?i:-1).filter(i=>i>=0);return a.length===1?a[0]:-1}
- const percent=s=>{const a=[...s.matchAll(/(\d{1,3}(?:\.\d+)?)\s*%\s*사용(?:됨|함)/g)];if(a.length!==1)return null;const n=Number(a[0][1]);return n>=0&&n<=100?n:null}
- const day=new Date(now+9*3600000),year=day.getUTCFullYear(),month=day.getUTCMonth()+1,date=day.getUTCDate()
- const dateAt=(y,m,d,h=0,min=0)=>{const value=Date.UTC(y,m-1,d,h,min)-9*3600000;const k=new Date(value+9*3600000);return k.getUTCFullYear()===y&&k.getUTCMonth()+1===m&&k.getUTCDate()===d?value:NaN}
- const dateLabel=(m,d)=>{for(const y of [year,year+1]){const a=dateAt(y,m,d);if(Number.isFinite(a)&&a+86400000>now&&a-now<8*86400000)return {year:y,value:a,date:[y,String(m).padStart(2,'0'),String(d).padStart(2,'0')].join('-')}}return null}
+ const lines=String(raw||'').split(/\n/).map(s=>s.replace(/\s+/g,' ').trim()).filter(Boolean);
+ if(lines.length>400)return null;
+ const one=re=>{const a=lines.map((s,i)=>re.test(s)?i:-1).filter(i=>i>=0);return a.length===1?a[0]:-1};
+ const percent=s=>{const a=[...s.matchAll(/(\d{1,3}(?:\.\d+)?)\s*%\s*사용(?:됨|함)/g)];if(a.length!==1)return null;const n=Number(a[0][1]);return n>=0&&n<=100?n:null};
+ const day=new Date(now+9*3600000),year=day.getUTCFullYear(),month=day.getUTCMonth()+1,date=day.getUTCDate();
+ const dateAt=(y,m,d,h=0,min=0)=>{const value=Date.UTC(y,m-1,d,h,min)-9*3600000;const k=new Date(value+9*3600000);return k.getUTCFullYear()===y&&k.getUTCMonth()+1===m&&k.getUTCDate()===d?value:NaN};
+ const dateLabel=(m,d)=>{for(const y of [year,year+1]){const a=dateAt(y,m,d);if(Number.isFinite(a)&&a+86400000>now&&a-now<8*86400000)return {year:y,value:a,date:[y,String(m).padStart(2,'0'),String(d).padStart(2,'0')].join('-')}}return null};
  const reset=(s,weekly)=>{
-  const matches=[...s.matchAll(/(?:(\d{1,2})월\s*(\d{1,2})일\s*)?(오전|오후)\s*(\d{1,2}):(\d{2})에\s*초기화/g)];if(matches.length!==1)return null
-  const [,m,d,amp,h0,min0]=matches[0],h=Number(h0),min=Number(min0);if(h<1||h>12||min>59)return null
-  const hr=h%12+(amp==='오후'?12:0)
+  const matches=[...s.matchAll(/(?:(\d{1,2})월\s*(\d{1,2})일\s*)?(오전|오후)\s*(\d{1,2}):(\d{2})에\s*초기화/g)];if(matches.length!==1)return null;
+  const [,m,d,amp,h0,min0]=matches[0],h=Number(h0),min=Number(min0);if(h<1||h>12||min>59)return null;
+  const hr=h%12+(amp==='오후'?12:0);
   let t;if(m){const dt=dateLabel(Number(m),Number(d));if(!dt)return null;t=dateAt(dt.year,Number(m),Number(d),hr,min)}
   else{if(weekly)return null;t=dateAt(year,month,date,hr,min);if(t<=now)t+=86400000}
-  return t>now&&t-now<=(weekly?8*86400000:6*3600000)?t:null
- }
- const win=(label,used,resetAt,extra={})=>({label,remaining:100-used,resetAt,observedAt:now,source:id==='muse'?'muse-web':'gemini-web',denied:used===100,...extra})
+  return t>now&&t-now<=(weekly?8*86400000:6*3600000)?t:null;
+ };
+ const win=(label,used,resetAt,extra={})=>({label,remaining:100-used,resetAt,observedAt:now,source:id==='muse'?'muse-web':'gemini-web',denied:used===100,...extra});
  if(id==='gemini-agent'){
-  if(one(/^사용량 한도(?:\s+PRO|\s+ULTRA|\s+PLUS)?$/)<0)return null
-  const a=one(/^현재 사용량(?:\s.*)?$/),b=one(/^주간 한도(?:\s.*)?$/);if(a<0||b<=a)return null
-  const first=lines.slice(a,b).join(' '),second=lines.slice(b,b+8).join(' ')
-  const u=percent(first),v=percent(second),r=reset(first,false),q=reset(second,true)
-  return u!==null&&v!==null&&r&&q?[win('5시간',u,r),win('주간',v,q)]:null
+  if(one(/^사용량 한도(?:\s+PRO|\s+ULTRA|\s+PLUS)?$/)<0)return null;
+  const a=one(/^현재 사용량(?:\s.*)?$/),b=one(/^주간 한도(?:\s.*)?$/);if(a<0||b<=a)return null;
+  const first=lines.slice(a,b).join(' '),second=lines.slice(b,b+8).join(' ');
+  const u=percent(first),v=percent(second),r=reset(first,false),q=reset(second,true);
+  return u!==null&&v!==null&&r&&q?[win('5시간',u,r),win('주간',v,q)]:null;
  }
  if(id==='muse'){
-  if(one(/^일반$/)<0||one(/^사용량$/)<0)return null
-  const a=one(/^(?:무료 요금제|Power|Max|파워|맥스)(?:\s.*)?$/),b=one(/^추가 토큰(?:\s.*)?$/)
-  if(a<0)return null
-  const first=lines.slice(a,b>a?b:a+6).join(' '),u=percent(first),m=[...first.matchAll(/(\d{1,2})월\s*(\d{1,2})일에\s*주간 한도가 재설정됩니다/g)]
-  if(u===null||m.length!==1)return null
-  const d=dateLabel(Number(m[0][1]),Number(m[0][2]));if(!d)return null
-  const rows=[win('주간',u,null,{resetDate:d.date})]
+  if(one(/^일반$/)<0||one(/^사용량$/)<0)return null;
+  const a=one(/^(?:무료 요금제|Power|Max|파워|맥스)(?:\s.*)?$/),b=one(/^추가 토큰(?:\s.*)?$/);
+  if(a<0)return null;
+  const first=lines.slice(a,b>a?b:a+6).join(' '),u=percent(first),m=[...first.matchAll(/(\d{1,2})월\s*(\d{1,2})일에\s*주간 한도가 재설정됩니다/g)];
+  if(u===null||m.length!==1)return null;
+  const d=dateLabel(Number(m[0][1]),Number(m[0][2]));if(!d)return null;
+  const rows=[win('주간',u,null,{resetDate:d.date})];
   if(b>a){
-   const e=lines.slice(b,b+5).join(' '),v=percent(e),t=[...e.matchAll(/토큰\s*([\d,.]+)\s*(억|만|천)?\s*개\s*남음/g)]
+   const e=lines.slice(b,b+5).join(' '),v=percent(e),t=[...e.matchAll(/토큰\s*([\d,.]+)\s*(억|만|천)?\s*개\s*남음/g)];
    if(v!==null&&t.length===1&&e.includes('만료일 없음')){
-    const tokens=Number(t[0][1].replace(/,/g,''))*({'억':1e8,'만':1e4,'천':1e3}[t[0][2]]||1)
-    if(Number.isSafeInteger(tokens)&&tokens>=0)rows.push(win('추가 토큰',v,null,{remainingTokens:tokens}))
+    const tokens=Number(t[0][1].replace(/,/g,''))*({'억':1e8,'만':1e4,'천':1e3}[t[0][2]]||1);
+    if(Number.isSafeInteger(tokens)&&tokens>=0)rows.push(win('추가 토큰',v,null,{remainingTokens:tokens}));
    }
   }
-  return rows
+  return rows;
  }
- return null
+ return null;
 }
+
 function validate(id,rows,now){
  if(!Array.isArray(rows)||rows.length<1||rows.length>2)return false
  const labels=id==='muse'?['주간','추가 토큰']:['5시간','주간']
