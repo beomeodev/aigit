@@ -1,6 +1,9 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {parseQuotaPage,mergeBrowserQuota,quotaPageText} from '../browser-quota.mjs'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {parseQuotaPage,mergeBrowserQuota,quotaPageText,browserQuotaCollector} from '../browser-quota.mjs'
 const now=Date.UTC(2026,11,20,14,51)
 const gem='Gemini\n사용량 한도\nPRO\n현재 사용량\n3% 사용됨\n오전 2:31에 초기화\n주간 한도\n12월 22일 오전 11:31에 초기화\n2% 사용됨\n업그레이드'
 const muse='일반\nMeta 계정\n사용량\n무료 요금제\n7% 사용함\n12월 24일에 주간 한도가 재설정됩니다\n추가 토큰\n0% 사용함(토큰 20억개 남음)\n만료일 없음\n업그레이드'
@@ -44,4 +47,23 @@ test('Muse desktop dialog is isolated from background chat and repeated general 
  assert.equal(transported('muse',{body,querySelectorAll:()=>[element(desktop,[editor])]}),null);
  assert.equal(transported('gemini-agent',doc),null);
  assert.equal(parseQuotaPage('muse',desktop.replace('일반\n일반','일반\n일반\n일반'),now),null);
+});
+
+test('periodic refresh requires a real reloaded dedicated document, keeps identical fresh values and preserves last good reading',async()=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-refresh-'));
+ try{
+  let at=now,origin=1,doReload=true,other=true,draft=false,attached=[],navigations=[],clicks=0;
+  const routes={'gemini-agent':'https://gemini.google.com/usage',muse:'https://muse.ai/'};
+  const id='muse',route=routes[id],target='settings',data=path.join(home,'browser-quota-'+id+'.json');
+  fs.writeFileSync(path.join(home,'browser-quota-tab-'+id+'.json'),JSON.stringify({targetId:target,route}));
+  const tab={url:()=>route,goto:async url=>{navigations.push(url);if(doReload)origin++},getByRole:()=>({count:async()=>1,click:async()=>{clicks++}}),evaluate:async(fn,arg)=>{const code=fn.toString();if(arg)return parseQuotaPage(arg.id,muse,arg.now);if(code.includes('drafts'))return draft?null:origin;if(code.includes('performance.timeOrigin'))return origin;if(code.includes('items')){clicks++;return true;}throw Error('unexpected evaluate')}};
+  const repl={run:async body=>{const exec=new Function('listBrowserTabs','attachBrowserTab','sleep','return (async()=>{'+body.replace(/\n/g,' ')+'})()');return exec(async()=>[{targetId:target,url:route},...(other?[{targetId:'chat',url:route}]:[])],async x=>{attached.push(x);return tab},async()=>{})}};
+  const collect=browserQuotaCollector(id,repl,{home,now:()=>at});
+  assert.equal(await collect(),true);assert.equal(JSON.parse(fs.readFileSync(data))[0].observedAt,at);
+  at+=15*60000;assert.equal(await collect(),true);const saved=fs.readFileSync(data,'utf8');assert.equal(JSON.parse(saved)[0].observedAt,at);assert.equal(JSON.parse(saved)[0].remaining,93);
+  at+=15*60000;doReload=false;assert.equal(await collect(),false);assert.equal(fs.readFileSync(data,'utf8'),saved);
+  at+=15*60000;doReload=true;draft=true;assert.equal(await collect(),false);assert.equal(navigations.length,3);
+  at+=15*60000;draft=false;other=false;assert.equal(await collect(),false);assert.equal(attached.length,4);
+  assert.deepEqual(navigations,[route,route,route]);assert.equal(clicks,4);assert.equal(fs.readFileSync(data,'utf8'),saved);
+ }finally{fs.rmSync(home,{recursive:true,force:true})}
 });
