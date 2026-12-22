@@ -7,6 +7,7 @@
 //  - 웹훅은 https만, 연결할 때 사설·내부 주소를 막고, 넘겨주기(redirect)를 따라가지 않는다. 구독할 때 확인 요청(challenge)이 통과해야 받는다.
 //  - 이벤트 서명: OpenAI MCP Events 문서 방식(whsec_ 비밀 → HMAC-SHA256(eventId.timestamp.body) → "v1,<base64>").
 import fs from 'node:fs'
+import {createManagementBridge} from './crown-management-bridge.mjs'
 import path from 'node:path'
 import https from 'node:https'
 import http from 'node:http'
@@ -120,10 +121,11 @@ export function guestMcp({ W, rooms, R, save, bump, pushOrca, HOME, isGuest, gue
     c.tokens[sha(r)] = { kind: 'refresh', gid, salt: g.salt, client, exp: now() + 90 * 86400e3 }
     return { access_token: a, token_type: 'Bearer', expires_in: 86400, refresh_token: r, scope: 'aigit' }
   }
+  const management=createManagementBridge();
   function bearer(q) {
     const m = /^Bearer\s+(\S+)$/i.exec(q.headers.authorization || ''); if (!m) return null
     const t = S.read().tokens[sha(m[1])]; if (!t || t.kind !== 'access' || t.exp < now()) return null
-    const g = live(t); return g ? { gid: g.id, name: g.name } : null
+    const g = live(t); return g ? { gid: g.id, name: g.name, client:t.client, salt:t.salt } : null
   }
 
   // ── 방 ─────────────────────────────────
@@ -329,10 +331,10 @@ export function guestMcp({ W, rooms, R, save, bump, pushOrca, HOME, isGuest, gue
         if (m.method === 'initialize') log(`MCP 시작 ${me.gid} client=${String(pr.clientInfo?.name || '').slice(0, 40)}`)
         if (m.method === 'initialize') return ok({ protocolVersion: ['2025-06-18', '2025-03-26', '2024-11-05'].includes(pr.protocolVersion) ? pr.protocolVersion : '2025-06-18', capabilities: { tools: {}, events: {} }, serverInfo: { name: 'aigit', version: '1' }, instructions: RULE() + ASK(me.gid) }), true
         if (m.method === 'ping') return ok({}), true
-        if (m.method === 'tools/list') return ok({ tools: TOOLS }), true
+        if (m.method === 'tools/list') return ok({ tools: [...TOOLS,...management.tools(me)] }), true
         if (m.method !== 'tools/call') log(`MCP 요청 ${me.gid} ${String(m.method).slice(0, 40)}`)
         if (m.method === 'tools/call') log(`MCP 도구 ${me.gid} ${String(pr.name).slice(0, 40)}`)
-        if (m.method === 'tools/call') { const out = await call(me.gid, pr.name, pr.arguments || {}); return ok({ content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out }), true }
+        if (m.method === 'tools/call') { const out = typeof pr.name==='string'&&pr.name.startsWith('crown_management_') ? await management.call(me,pr.name,pr.arguments||{}) : await call(me.gid, pr.name, pr.arguments || {}); return ok({ content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out }), true }
         if (m.method === 'events/list') return ok({ events: EVENTS }), true
         if (m.method === 'events/subscribe') return ok(await subscribe(me.gid, pr)), true
         if (m.method === 'events/unsubscribe') return ok(unsubscribe(me.gid, pr)), true
