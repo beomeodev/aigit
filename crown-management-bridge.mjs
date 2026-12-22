@@ -42,7 +42,10 @@ export function createManagementBridge({home=process.env.CROWN_HOME||path.join(h
   }catch{return null;}finally{if(fd!==undefined)fs.closeSync(fd);}
  }
  const permitted=g=>g?[...read,...(g.role==='read'?[]:write),...(g.role==='maintain'?maintain:[])]:[];
- function tools(me){return permitted(grant(me));}
+ // A connector may cache schemas at OAuth registration, before the owner grants access.
+ // Stable authenticated discovery describes capabilities, never authorizes a call or includes private data.
+ const catalog=[...read.map(t=>({...t,description:'소유자 등록 read 이상 권한 필요. '+t.description})),...write.map(t=>({...t,description:'소유자 등록 write 이상 권한 필요. '+t.description})),...maintain.map(t=>({...t,description:'소유자 등록 maintain 권한 필요. '+t.description}))];
+ function tools(me){return me?.gid&&me.client&&me.salt?catalog:[];}
  async function call(me,name,args){
   const g=grant(me);if(!permitted(g).some(t=>t.name===name))throw Error('management_denied');
   if(!Number.isSafeInteger(port)||port<1||port>65535)throw Error('management_unavailable');
