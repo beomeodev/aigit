@@ -11,10 +11,13 @@ const dirname=path.resolve(import.meta.dirname,'..')
 const tmp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'aigit-agy-test-'))
 function fakeAgy(dir) {
   const file=path.join(dir,'agy')
+  // Keep fixture reset timestamps in the future regardless of the real test date.
+  const kstReset=ms=>new Date(Date.now()+ms+9*3600000).toISOString().slice(0,16).replace('T',' ')+' KST'
+  const weekly=kstReset(7*86400000),fiveHour=kstReset(5*3600000)
   fs.writeFileSync(file,`#!${process.execPath}
 const a=process.argv.slice(2)
 if(a.join(' ')==='login --status'){console.log('Signed in as test@example.com (Google OAuth).');process.exit(0)}
-if(a.join(' ')==='usage'){console.log('Quota:\\nGemini Models Weekly Limit Remaining 100% 2026-12-26 18:13 KST\\nGemini Models Five Hour Limit Remaining 100% 2026-12-21 00:35 KST\\nClaude and GPT models Weekly Limit Remaining 100%\\nClaude and GPT models Five Hour Limit Remaining 100%');process.exit(0)}
+if(a.join(' ')==='usage'){console.log('Quota:\\nGemini Models Weekly Limit Remaining 100% ${weekly}\\nGemini Models Five Hour Limit Remaining 100% ${fiveHour}\\nClaude and GPT models Weekly Limit Remaining 100%\\nClaude and GPT models Five Hour Limit Remaining 100%');process.exit(0)}
 const s=JSON.parse(a[a.indexOf('--settings')+1]), p=a[a.indexOf('-p')+1]
 if (a.includes('--dangerously-skip-permissions')||s.useG1Credits!==false||s.toolPermission!=='strict'||s.permissions.deny.length!==7||!a.includes('--sandbox')||!a.includes('--disable-slash-commands')||!p.includes('AGY_TEST')) process.exit(72)
 process.stdout.write(JSON.stringify({status:'SUCCESS',response:'AGY_TEST_OK',conversation_id:'PRIVATE-ID'}))
@@ -90,3 +93,4 @@ test('isolated actual AIGIT server + tool bridge + fake agy CLI: discovery, invi
     fs.rmSync(home,{recursive:true,force:true})
   }
 })
+
