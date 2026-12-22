@@ -11,7 +11,7 @@ test('management capability is opt-in, per OAuth client and guest epoch, revocab
  const calls=[],bridge=createManagementBridge({home,fetcher:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>({ok:true})};}});
  const file=join(home,'management-access.json'),save=role=>writeFileSync(file,JSON.stringify({version:1,grants:role?[{identity,id,role,token}]:[]}),{mode:0o600});
  try{
-  assert.deepEqual(bridge.tools(me),[]);save('read');assert.equal(bridge.tools(me).length,4);
+  assert.deepEqual(bridge.tools(me),[]);save('read');assert.equal(bridge.tools(me).length,5);
   assert.deepEqual(bridge.tools({...me,client:'foreign'}),[]);assert.deepEqual(bridge.tools({...me,salt:'rotated'}),[]);
   await assert.rejects(bridge.call(me,'crown_management_cleanup_execute',{}),/management_denied/);
   await bridge.call(me,'crown_management_list',{kind:'todo'});
