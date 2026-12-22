@@ -20,7 +20,7 @@ import { crownCore } from './crown-core.mjs'
 import { readCodexQuota } from './crown-quota.mjs'
 import { verifySubscription, subscriptionFailureReason } from './subscription-guard.mjs'
 import {mergeBrowserQuota} from './browser-quota.mjs'
-import {asideWatchdog} from './aside-recovery.mjs'
+import {asideWatchdog,recoveryEvidence} from './aside-recovery.mjs'
 import {managedAsideEnabled} from './aside-tabs.mjs'
 import {recordBridgeOutcome,latestBridgeOutcomes} from './availability-evidence.mjs'
 import { available as availableTools } from './tool-bridge.mjs'
@@ -501,7 +501,7 @@ http.createServer(async (q, s) => {
         {id:'bird',...ext('bird')},
         {id:'pickle',connection:pickle==='online'?'report_only':pickle==='offline'?'offline':'unknown',reason:'report_'+pickle,lastSignalAt:null}
       ].map(a=>({...a,outcome:outcomes[a.id]||null,subscription:usage.find(x=>x.id===a.id)?.subscription||null,quotaState:usage.find(x=>x.id===a.id)?.quota?.state||null}))
-      return send({version:1,observedAt:now,agents,recovery:recovery.snapshot()})
+      return send({version:1,observedAt:now,agents,recovery:recoveryEvidence(recovery.snapshot())})
     }
     if (seg[1] === 'connection-health') {
       if(!isOwner) throw bad('권한 없음',403)

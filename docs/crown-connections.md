@@ -182,3 +182,28 @@ Local model/browser simulation tests do not prove the live macOS/Aside
 interaction. Verify initial quota timestamps, deliberately close only a
 dedicated settings tab while idle, observe restoration, then check a
 whole-window/app closure and successful real replies before unattended use.
+
+### Escalated recovery for a parked or missing Aside window
+
+On opt-in managed macOS u0 installations, if both idle, fresh bridge probes
+still report `aside_window` at least 90 seconds after the ordinary activation
+request (with a fresh grace period and repeated observations), F40 can reserve
+one graceful GUI restart per hour. It checks for active work again, requests
+Aside's normal Apple Events quit, waits up to ten seconds for the GUI process
+to exit, and invokes plain `open -a Aside` only after confirmed exit. It never
+forces termination or clears authentication. Failure or denied permission is
+reported, not bypassed. A restart request is not proof of actual recovery.
+The owner confirmed that plain reopen after normal quit restores the two
+chat pages without creating additional tabs; opening with a URL produced
+a duplicate Gemini chat.
+
+Both agents now mark managed roles with an opaque tab-local sessionStorage tag.
+Unique known tags disambiguate Gemini duplicate routes without closing any
+unknown tabs. For Muse, if the sole restored tab is untagged, the exact root
+URL, a unique visible empty composer, and absence of dialogs or busy signals
+are required before adopting it as chat; a tagged quota tab is never adopted
+this way. Multiple unknown Muse tabs, drafts, and non-root untagged tabs
+remain manual. The normal Muse bridge still verifies the room-specific thread
+before sending. Automatic recovery from launchd requires permission for normal
+Apple Events quit; a successful interactive terminal test does not establish
+that the Node service has this permission.

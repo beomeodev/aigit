@@ -58,13 +58,19 @@ export async function seedManagedTabs(id,chat,quota,{home=HOME,repl,supported=al
  const tabs=await list(repl,id),c=tabs.find(t=>t.targetId===chat),q=tabs.find(t=>t.targetId===quota)
  if(!c||!q||!validChat(id,c.url,home)||!validQuota(id,q.url)||quotaBinding(id,home)?.targetId===chat)throw Error('managed_config')
  const previous=read(home,id),tag=previous?.tag||randomUUID()
- if(id==='muse'){await tagTab(repl,id,chat,tag,'chat',c.url);await tagTab(repl,id,quota,tag,'quota',q.url)}
+ await tagTab(repl,id,chat,tag,'chat',c.url);await tagTab(repl,id,quota,tag,'quota',q.url)
  write(home,id,{version:1,account:'u0',chat,quota,tag,opens:previous?.opens||[]})
+}
+// A sole restored root can serve as chat only with positive idle screen
+// evidence, no settings dialog, no draft and no other Muse tab. No raw text
+// is returned. A tagged quota tab is never eligible for this fallback.
+export async function cleanMuseRoot(repl,target){
+ return repl.run(`const target=${JSON.stringify(target)};const ts=await listBrowserTabs();const picks=ts.filter(t=>t.targetId===target&&t.url==='https://muse.ai/');if(picks.length!==1)return false;const tab=await attachBrowserTab(target);if(tab.url()!=='https://muse.ai/')return false;return await tab.evaluate(()=>{const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!e.closest('[aria-hidden="true"]')};const q=[...document.querySelectorAll('textarea[placeholder="메시지 보내기"]')].filter(e=>visible(e)&&!e.disabled&&!e.readOnly);return q.length===1&&!String(q[0].value||'').trim()&&![...document.querySelectorAll('dialog,[role="dialog"],[data-message-item][aria-busy="true"],[data-message-item] [aria-busy="true"]')].some(visible)});`)
 }
 // Role identity is durable. Unknown Muse tabs at the same URL must never be guessed.
 // Known tabs that navigated unexpectedly are not repurposed.
-export function managedTabRepair(id,repl,{home=HOME,now=Date.now,supported=allowed(),open=url=>execFileSync('/usr/bin/open',['-a','Aside',url],{timeout:8000,stdio:'ignore'}),delay=sleep,bind=refreshQuotaBinding}={}){
- let last=-Infinity,inflight=false,lastProblem=null
+export function managedTabRepair(id,repl,{home=HOME,now=Date.now,supported=allowed(),open=url=>execFileSync('/usr/bin/open',['-a','Aside',url],{timeout:8000,stdio:'ignore'}),delay=sleep,bind=refreshQuotaBinding,isCleanMuse=cleanMuseRoot}={}){
+ let last=-Infinity,inflight=false,lastProblem=null;const taggedOnce=new Set()
  return async({force=false}={})=>{
   if(!supported)return {enabled:false}
   let s
@@ -74,19 +80,27 @@ export function managedTabRepair(id,repl,{home=HOME,now=Date.now,supported=allow
   last=now();inflight=true;lastProblem=null
   try{
    let tabs=await list(repl,id)
+   const mark=async(role,t)=>{try{if(s.tag&&!taggedOnce.has(t.targetId)&&await tagTab(repl,id,t.targetId,s.tag,role,t.url))taggedOnce.add(t.targetId)}catch{}}
    const initial=ts=>ts.filter(t=>t.targetId!==s.chat&&t.targetId!==s.quota)
    const checker=role=>role==='chat'?u=>validChat(id,u,home):u=>validQuota(id,u)
    for(const role of ['chat','quota']){
     const check=checker(role),known=tabs.find(t=>t.targetId===s[role]),other=role==='chat'?'quota':'chat'
-    if(known){if(!check(known.url))return {enabled:true,problem:'tab_changed'};continue}
+    if(known){if(!check(known.url))return {enabled:true,problem:'tab_changed'};await mark(role,known);continue}
     const unknown=initial(tabs),candidates=unknown.filter(t=>check(t.url))
     // Gemini roles have distinct paths. Muse root chat/settings do not.
-    if(id==='gemini-agent'&&candidates.length===1){s={...s,[role]:candidates[0].targetId};write(home,id,s);continue}
+    if(id==='gemini-agent'&&candidates.length){
+     const tagged=candidates.length>1?await taggedTabs(repl,id,candidates,s.tag,role):[]
+     const chosen=tagged.length===1?tagged[0]:candidates.length===1?candidates[0]:null
+     if(chosen){s={...s,[role]:chosen.targetId};write(home,id,s);await mark(role,chosen);continue}
+    }
     if(id==='muse'&&unknown.length){
      const tagged=await taggedTabs(repl,id,candidates,s.tag,role)
-     if(tagged.length===1){s={...s,[role]:tagged[0].targetId};write(home,id,s);continue}
+     if(tagged.length===1){s={...s,[role]:tagged[0].targetId};write(home,id,s);await mark(role,tagged[0]);continue}
      // If another role is uniquely tagged, it is not an unknown candidate for this role.
      const otherTagged=await taggedTabs(repl,id,unknown,s.tag,other)
+     if(role==='chat'&&tabs.length===1&&candidates.length===1&&tagged.length===0&&otherTagged.length===0&&candidates[0].url==='https://muse.ai/'&&await isCleanMuse(repl,candidates[0].targetId)){
+      s={...s,chat:candidates[0].targetId};write(home,id,s);await mark(role,candidates[0]);continue
+     }
      if(tagged.length>1||otherTagged.length!==unknown.length||otherTagged.length!==1){lastProblem='multiple_tabs';return {enabled:true,problem:lastProblem}}
     }
     if(id==='gemini-agent'&&candidates.length>1){lastProblem='multiple_tabs';return {enabled:true,problem:lastProblem}}
@@ -106,7 +120,7 @@ export function managedTabRepair(id,repl,{home=HOME,now=Date.now,supported=allow
     }
     if(!found)return {enabled:true,problem:'no_tab'}
     s={...s,[role]:found.targetId};write(home,id,s)
-    if(id==='muse'&&s.tag)await tagTab(repl,id,found.targetId,s.tag,role,found.url)
+    await mark(role,found)
    }
    const existing=quotaBinding(id,home)
    let quotaUpdated=false
