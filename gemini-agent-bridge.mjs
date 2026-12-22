@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { HOME, ownerName } from './settings.mjs'
 import { normalizeGeminiProblem, ASIDE_PROBLEMS } from './connection-health.mjs'
 import {quotaBinding,browserQuotaCollector} from './browser-quota.mjs'
+import {managedTabRepair} from './aside-tabs.mjs'
 import { asideReplArgs, classifyAside, asideProblem } from './aside-target.mjs'
 import { readAgentConfig, writeAgentConfig, validateAgentUrl, configPath } from './gemini-agent-config.mjs'
 
@@ -199,15 +200,16 @@ async function run() {
   fs.writeFileSync(lock,String(process.pid),{mode:0o600})
   const browser=new AgentBrowser(cfg), j=journal(); let ready=false, problem='checking', seat=null, stopping=false, busy=false, checkedAt=null
   const collectQuota=browserQuotaCollector('gemini-agent',browser.repl)
+  const repairTabs=managedTabRepair('gemini-agent',browser.repl)
   const clean=()=>{ stopping=true; browser.close(); try{ if(fs.readFileSync(lock,'utf8')===String(process.pid))fs.unlinkSync(lock) }catch{} }
   process.on('exit',clean); for(const sig of ['SIGINT','SIGTERM'])process.on(sig,()=>{clean();process.exit(0)})
   const heartbeat=async()=>{try{return await api('POST','/api/gemini-agent',{ready,problem,busy,checkedAt})}catch{return {seats:[]}}}
   const timer=setInterval(()=>{heartbeat()},8000); timer.unref()
-  let lastProblem=''
-  const check=async()=>{try{await browser.status({reconnect:true});ready=true;problem='checking';lastProblem=''}catch(e){ready=false;problem=normalizeGeminiProblem(e?.problem); const m=safeError(e); if(m!==lastProblem){console.log(m);lastProblem=m}}finally{checkedAt=Date.now()}}
+  let lastProblem='',quotaPending=false,quotaUpdated=false
+  const check=async()=>{try{const repair=await repairTabs();quotaPending=!!repair.quotaPending;quotaUpdated=!!repair.quotaUpdated;if(repair.problem)throw err('Aside 자동 탭 복구 대기 중',repair.problem);if(repair.enabled)browser.targetId=repair.chat;await browser.status({reconnect:!repair.enabled});ready=true;problem='checking';lastProblem=''}catch(e){ready=false;problem=normalizeGeminiProblem(e?.problem); const m=safeError(e); if(m!==lastProblem){console.log(m);lastProblem=m}}finally{checkedAt=Date.now()}}
   try {
     while(!stopping){
-      if(!seat){await check();if(ready)await collectQuota()}
+      if(!seat){await check();if(ready&&!quotaPending&&!quotaUpdated)await collectQuota()}
       const {seats=[]}=await heartbeat(); if(seats.length!==1){seat=null;await sleep(5000);continue}
       seat=seats[0];const token=seat.code.split('.').slice(2).join('.'),base=`/api/rooms/${seat.room}`
       try {

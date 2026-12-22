@@ -13,7 +13,7 @@ export function inspectAside(){
  const labels=out.split('\n').map(line=>line.trim().split(/\s+/)).filter(([pid])=>/^\d+$/.test(pid)).map(x=>x[2]||'')
  return labels.some(label=>label.startsWith('application.at.studio.AsideBrowser.'))
 }
-export function asideWatchdog({observe,file,now=Date.now,supported=process.platform==='darwin',inspect=inspectAside,launch=()=>execFileSync('/usr/bin/open',['-a','Aside'],{timeout:8000,stdio:'ignore'})}){
+export function asideWatchdog({observe,file,now=Date.now,supported=process.platform==='darwin',inspect=inspectAside,allowRunning=()=>false,launch=()=>execFileSync('/usr/bin/open',['-a','Aside'],{timeout:8000,stdio:'ignore'})}){
  const history=readRecovery(file),historyOK=history!==null
  let events=history||[],state='waiting',since=null,absent=0,incident=false
  const record=(next,force=false)=>{
@@ -39,11 +39,11 @@ export function asideWatchdog({observe,file,now=Date.now,supported=process.platf
   if(t-since<GRACE){record('grace');return}
   let running
   try{running=inspect()}catch{absent=0;record('manual');return}
-  if(running!==false){absent=0;record('manual');return}
+  if(running!==false&&!(running===true&&allowRunning())){absent=0;record('manual');return}
   if(++absent<2)return
   const attempts=events.filter(e=>e.state==='launch_requested'&&t-e.at<HOUR)
   if(attempts.length>=2||attempts.some(e=>t-e.at<COOLDOWN)){record('cooldown');return}
-  // No running Aside application/daemon observed in two successive checks.
+  // Two observations; opt-in managed mode may activate an existing app without killing it.
   record('launch_requested',true)
   reset()
   try{launch()}catch{record('launch_failed')}
