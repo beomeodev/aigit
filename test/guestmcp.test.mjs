@@ -52,18 +52,21 @@ test('웹 손님 MCP: 로그인·도구·이벤트·무효화', { timeout: 90000
     const rpc = async (method, params, t = tok.access_token) => { const r = await fetch(B + '/mcp', { method: 'POST', headers: { authorization: 'Bearer ' + t, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) }); return r.status === 200 ? r.json() : { status: r.status } }
     const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } })
     assert.ok(init.result.capabilities.events); assert.ok(init.result.capabilities.tools)
-    assert.deepEqual((await rpc('tools/list')).result.tools.map((t) => t.name), ['aigit_rooms', 'aigit_read', 'aigit_say', 'aigit_profile'])
+    const names=(await rpc('tools/list')).result.tools.map(t=>t.name)
+    assert.deepEqual(names.slice(0,4),['aigit_rooms','aigit_read','aigit_say','aigit_profile'])
+    assert.equal(names.length,21);assert.ok(names.includes('crown_management_cleanup_execute'))
+    assert.equal((await rpc('tools/list',{},'invalid')).status,401)
     const request={name:'crown_management_list',arguments:{kind:'todo'}};
     assert.equal((await rpc('tools/call',request)).result.isError,true);
     const tokenRows=JSON.parse(fs.readFileSync(path.join(H,'guest-mcp.json'),'utf8')).tokens;
     const entry=tokenRows[createHash('sha256').update(tok.access_token).digest('hex')];
     const identity=createHash('sha256').update(JSON.stringify([entry.gid,entry.client,entry.salt])).digest('hex'),managementToken=randomBytes(32).toString('base64url'),grantId=randomBytes(16).toString('hex');
     const grants=role=>fs.writeFileSync(path.join(H,'management-access.json'),JSON.stringify({version:1,grants:role?[{identity,id:grantId,role,token:managementToken}]:[]}),{mode:0o600});
-    grants('read');assert.ok((await rpc('tools/list')).result.tools.some(t=>t.name==='crown_management_list'));
+    grants('read');assert.deepEqual((await rpc('tools/list')).result.tools.map(t=>t.name),names);
     assert.equal((await rpc('tools/call',request)).result.structuredContent.ok,true);
     assert.deepEqual(calls,[{url:'/api/internal/management',auth:'Bearer '+managementToken,body:{action:'list',args:{kind:'todo'}}}]);
     assert.equal((await rpc('tools/call',{name:'crown_management_change',arguments:{}})).result.isError,true);
-    grants(null);assert.equal((await rpc('tools/call',request)).result.isError,true);assert.equal(calls.length,1);
+    grants(null);assert.deepEqual((await rpc('tools/list')).result.tools.map(t=>t.name),names);assert.equal((await rpc('tools/call',request)).result.isError,true);assert.equal(calls.length,1);
     assert.match(init.result.instructions, /aigit_profile/)
     // 이름·아바타: 에이전트가 알려 준 원래 이름·사진을 그대로 쓴다. 주인 같은 이름·PNG/JPG가 아닌 파일은 거절
     const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4a10000000049454e44ae426082', 'hex')
