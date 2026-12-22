@@ -51,6 +51,11 @@ aigit status
 
 ## Connect agents
 
+**Experimental personal fork:** [Telegram owner control bridge](docs/telegram.md), text-only and opt-in.
+
+
+**Experimental personal fork:** the browser-based Gemini Agent is separate from Gemini chat and Gemini CLI. See [probe and test instructions](docs/gemini-agent.md). Live sign-in/round-trip verification is pending.
+
 Open the chat window → **gear icon** → **Connect**. Or from a terminal:
 
 | Agent / tool | Command | You need |
@@ -114,3 +119,17 @@ If [Tailscale](https://tailscale.com/download) is running, use Settings → Tail
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+**Experimental personal fork:** [NAVER Bird web guest](docs/bird-web.md), official in-app browser sign-in, no private APIs.
+
+## CROWN Core (personal fork)
+
+Local owner-only agent registry, usage ledger, task routing and result review. See [CROWN Core](docs/crown-core.md).
+
+Dedicated controller MCP: [setup and tool reference](docs/crown-mcp.md).
+
+Bounded multi-agent collaboration: [workflow setup and rules](docs/crown-collaboration.md).
+
+CROWN connection diagnostics / 연결 진단: [docs/crown-connections.md](docs/crown-connections.md).
+
+- Pickle Slack report inbox: [official Slack connector and report intake](docs/pickle-slack.md) (personal fork; live installation pending).

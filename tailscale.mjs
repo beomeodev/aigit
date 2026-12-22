@@ -90,10 +90,55 @@ export async function funnelState() {
   const j = JSON.parse((await ts(['status', '--json'], 8000)).out || '{}'), caps = JSON.stringify(j.Self?.Capabilities || j.Self?.CapMap || {})
   return /funnel/.test(caps) ? { available: true, url: `https://${st.self.dns}/` } : { available: false, why: 'Tailscale 관리 화면에서 이 기기의 Funnel을 허용해 주세요(Access controls → nodeAttrs "funnel")' }
 }
+// Inspect the official ServeConfig JSON before changing shared HTTPS ports.
+// Only an empty port or our exact single public loopback guest handler is safe.
+// Unknown schema, mixed paths, foreground sessions, private routes and other targets
+// must never be replaced or disabled by this application's web settings.
+const record = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+export function guestPortState(config, publicPort, localPort) {
+  if(config===null)return 'free'
+  if(!record(config)||Object.keys(config).some(k=>!['TCP','Web','AllowFunnel','Foreground','Services','ETag'].includes(k)))return 'unknown'
+  for(const k of ['TCP','Web','AllowFunnel','Foreground','Services'])if(config[k]!=null&&!record(config[k]))return 'unknown'
+  if(Object.keys(config.Services||{}).length)return 'unknown'
+  for(const foreground of Object.values(config.Foreground||{})){
+    const state=guestPortState(foreground,publicPort,localPort)
+    if(state!=='free')return state==='unknown'?'unknown':'occupied'
+  }
+  const tcp=config.TCP?.[String(publicPort)], suffix=':'+publicPort
+  const web=Object.entries(config.Web||{}).filter(([host])=>host.endsWith(suffix))
+  const flags=Object.entries(config.AllowFunnel||{}).filter(([host])=>host.endsWith(suffix))
+  if(!tcp&&!web.length&&!flags.length)return 'free'
+  if(!record(tcp)||tcp.HTTPS!==true||Object.keys(tcp).some(k=>k!=='HTTPS')||web.length!==1||flags.length!==1||flags[0][0]!==web[0][0]||flags[0][1]!==true)return 'occupied'
+  const handlers=web[0][1]?.Handlers, root=handlers?.['/']
+  if(!record(handlers)||Object.keys(handlers).length!==1||!record(root)||Object.keys(root).length!==1)return 'occupied'
+  return ['http://127.0.0.1:'+localPort,'http://127.0.0.1:'+localPort+'/'].includes(root.Proxy)?'guest':'occupied'
+}
+async function serveConfig(){
+  const r=await ts(['serve','status','--json'],8000)
+  if(r.code!==0)throw new Error('Tailscale 경로를 확인하지 못했습니다. 설정을 변경하지 않았습니다.')
+  try{return JSON.parse(r.out)}catch{throw new Error('Tailscale 경로 형식을 확인하지 못했습니다. 설정을 변경하지 않았습니다.')}
+}
+export async function funnelCheck(localPort=PORT+20){
+  if(localPort!==PORT+20)throw new Error('게스트 전용 포트만 허용됩니다.')
+  const c=await serveConfig()
+  return {https443:guestPortState(c,FUNNEL,localPort),https8443:guestPortState(c,OLD_FUNNEL,localPort)}
+}
 export async function funnelOn(localPort) {
+  if(localPort!==PORT+20)throw new Error('게스트 전용 포트만 공개할 수 있습니다.')
   const f = await funnelState(); if (!f.available) throw new Error(f.why)
+  const pre=await funnelCheck(localPort)
+  if(pre.https443==='guest')return f.url
+  if(pre.https443!=='free')throw new Error('HTTPS 443에 다른 연결이 있거나 설정을 확인할 수 없습니다. 기존 연결을 보호하기 위해 공개하지 않았습니다. tailscale serve status를 확인하세요.')
   const r = await ts(['funnel', '--bg', `--https=${FUNNEL}`, `http://127.0.0.1:${localPort}`], 30000)
   if (r.code !== 0) throw new Error(`공개 주소를 열지 못했습니다: ${(r.err || r.out).trim().slice(0, 300)}`)
   return f.url
 }
-export async function funnelOff() { await ts(['funnel', `--https=${FUNNEL}`, 'off'], 15000); await ts(['funnel', `--https=${OLD_FUNNEL}`, 'off'], 15000) }   // 우리가 연 공개 포트만 닫는다
+export async function funnelOff() {
+  for(const p of [FUNNEL,OLD_FUNNEL]){
+    const state=guestPortState(await serveConfig(),p,PORT+20)
+    if(state==='unknown')throw new Error('Tailscale 포트 설정을 확인하지 못했습니다. 기존 연결은 건드리지 않았습니다.')
+    if(state!=='guest')continue
+    const r=await ts(['funnel',`--https=${p}`,'off'],15000)
+    if(r.code!==0)throw new Error('게스트 공개 경로 해제 실패. Tailscale 상태를 직접 확인해 주세요.')
+  }
+}

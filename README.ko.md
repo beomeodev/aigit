@@ -49,6 +49,8 @@ aigit status
 
 ## 에이전트 연결
 
+**개인 포크 실험 기능:** 브라우저용 Gemini Agent(일반 Gemini 채팅·Gemini CLI와 별도)를 연결하는 브리지를 추가했습니다. [실제 로그인 전 검사와 테스트 절차](docs/gemini-agent.md)를 먼저 확인하세요. 아직 실계정 왕복 테스트는 필요합니다.
+
 대화방 화면 → **톱니** → **연결**. 터미널에서는:
 
 | 에이전트·도구 | 명령 | 준비물 |
@@ -113,3 +115,19 @@ ChatGPT 닷츠·그록봇·피클·키링처럼 회사 서버에서 도는 에�
 ## 라이선스
 
 MIT — [LICENSE](LICENSE) 참고.
+
+**개인 포크 실험 기능:** [텔레그램 통합 관제 브리지](docs/telegram.md), 문자 기반·명시적 구독 방식.
+
+**개인 포크 실험 기능:** [네이버 버드 웹 게스트](docs/bird-web.md), 버드 자체 브라우저를 통한 전용 계정 접속.
+
+## CROWN Core (개인 포크)
+
+로컬 소유자 전용 에이전트·한도 관리, 작업 배정 및 결과 검수. [설치 및 사용법](docs/crown-core.md).
+
+총괄 전용 MCP: [연결 및 도구 사용법](docs/crown-mcp.md).
+
+다중 에이전트 협업: [워크플로우 구성 및 실행 규칙](docs/crown-collaboration.md).
+
+CROWN connection diagnostics / 연결 진단: [docs/crown-connections.md](docs/crown-connections.md).
+
+- 피클 Slack 보고함: [공식 Slack 연결과 자동 보고 수집](docs/pickle-slack.md) (개인 포크, 실제 설치 검증 별도)

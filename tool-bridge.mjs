@@ -8,6 +8,8 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { HOME, ownerName } from './settings.mjs'
+import { runAntigravity } from './antigravity-headless.mjs'
+import { subscriptionEnv, codexSubscriptionConfig, verifySubscription } from './subscription-guard.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
 const LOCK = path.join(HOME, 'tool-bridge.pid'), LOG = path.join(HOME, 'tool-bridge.log')
@@ -31,8 +33,8 @@ function which(cmd) {
   return null
 }
 // 도구별 비대화 실행: 프롬프트를 주고 답 글만 돌려준다. 임시 폴더에서 돈다(코덱스 git 검사 회피). 환경값은 그대로 물려받는다.
-const run1 = (bin, args, { input, ms = CALL_MS, cwd } = {}) => new Promise((ok) => {
-  let c; try { c = spawn(WIN && /\.(cmd|bat)$/i.test(bin) ? `"${bin}" ${args.map((a) => `"${String(a).replace(/"/g, '""')}"`).join(' ')}` : bin, WIN && /\.(cmd|bat)$/i.test(bin) ? [] : args, { cwd: cwd || os.tmpdir(), stdio: ['pipe', 'pipe', 'pipe'], shell: WIN && /\.(cmd|bat)$/i.test(bin), windowsHide: true }) } catch (e) { return ok({ err: e.message }) }
+const run1 = (bin, args, { input, ms = CALL_MS, cwd, env } = {}) => new Promise((ok) => {
+  let c; try { c = spawn(WIN && /\.(cmd|bat)$/i.test(bin) ? `"${bin}" ${args.map((a) => `"${String(a).replace(/"/g, '""')}"`).join(' ')}` : bin, WIN && /\.(cmd|bat)$/i.test(bin) ? [] : args, { cwd: cwd || os.tmpdir(), env, stdio: ['pipe', 'pipe', 'pipe'], shell: WIN && /\.(cmd|bat)$/i.test(bin), windowsHide: true }) } catch (e) { return ok({ err: e.message }) }
   let out = '', err = ''; const t = setTimeout(() => { try { c.kill() } catch {}; ok({ out, err: err + ' 시간 초과', timeout: true }) }, ms)
   if (input != null) { try { c.stdin.write(input); c.stdin.end() } catch {} } else try { c.stdin.end() } catch {}
   c.stdout.on('data', (d) => (out += d)); c.stderr.on('data', (d) => (err += d))
@@ -40,13 +42,21 @@ const run1 = (bin, args, { input, ms = CALL_MS, cwd } = {}) => new Promise((ok) 
 })
 const TOOLS = {
   claude: { label: 'Claude Code', bin: 'claude', harness: 'claude', run: async (bin, prompt) => { const r = await run1(bin, ['-p', prompt]); return r.timeout ? { error: '시간 초과' } : { text: (r.out || '').trim() } } },
-  codex: { label: 'Codex', bin: 'codex', harness: 'codex', run: async (bin, prompt) => { const f = path.join(os.tmpdir(), 'codex-' + crypto.randomUUID() + '.txt'); const r = await run1(bin, ['exec', '--skip-git-repo-check', '-o', f, prompt]); let text = ''; try { text = fs.readFileSync(f, 'utf8').trim() } catch {} finally { try { fs.unlinkSync(f) } catch {} } return r.timeout ? { error: '시간 초과' } : { text: text || (r.out || '').trim() } } },
+  codex: { label: 'Codex', bin: 'codex', harness: 'codex', run: async (bin, prompt) => {
+    const env=subscriptionEnv()
+    try { await verifySubscription('codex',bin,env) } catch(e) { return {error:e.message} }
+    const f=path.join(os.tmpdir(),'codex-'+crypto.randomUUID()+'.txt')
+    const r=await run1(bin,[...codexSubscriptionConfig(),'exec','--skip-git-repo-check','-o',f,prompt],{env})
+    let text='';try{text=fs.readFileSync(f,'utf8').trim()}catch{}finally{try{fs.unlinkSync(f)}catch{}}
+    return r.timeout?{error:'시간 초과'}:r.code!==0?{error:'Codex 실행 실패 (자동 재실행하지 않음)'}:{text:text||(r.out||'').trim()}
+  } },
+  antigravity: { label: 'Antigravity', bin: 'agy', harness: 'antigravity', run: runAntigravity },
   gemini: { label: 'Gemini CLI', bin: 'gemini', harness: 'gemini', run: async (bin, prompt) => { const r = await run1(bin, ['-p', prompt]); return r.timeout ? { error: '시간 초과' } : { text: (r.out || '').trim() } } },
 }
 // 이 PC가 돌릴 수 있는 도구: CLI가 있고(연결했으면 있음) 헤드리스로 검증된 것만
 function available() {
   const out = []
-  for (const [id, t] of Object.entries(TOOLS)) { const bin = which(t.bin); if (bin) out.push({ tool: id, name: t.label, harness: t.harness, bin }) }
+  for (const [id, t] of Object.entries(TOOLS)) { const bin = which(t.bin); if (bin && (id !== 'antigravity' || !/\.(cmd|bat)$/i.test(bin))) out.push({ tool: id, name: t.label, harness: t.harness, bin }) }
   return out
 }
 const RULE = `[에이지트 대화방에서 온 글]
@@ -61,28 +71,27 @@ function natural(x) {
 const chain = new Map()   // 도구마다 한 번에 하나씩(토큰·요금 아끼기)
 function one(tool, fn) { const prev = chain.get(tool) || Promise.resolve(); const job = prev.then(fn, fn); chain.set(tool, job.catch(() => {})); return job }
 
-const BINS = Object.fromEntries(available().map((a) => [a.tool, a.bin]))
 async function seat(s) {
   const tok = s.code.split('.').slice(2).join('.'), base = `/api/rooms/${s.room}`
   const def = Object.values(TOOLS).find((t) => t.label === s.name) || TOOLS[s.tool]; const tid = def ? Object.keys(TOOLS).find((k) => TOOLS[k] === def) : null
   log('자리 맡음', s.room, s.name, tid || '?')
-  const post = (act, text) => api('POST', `${base}/${act}`, { token: tok, body: text != null ? { text, req: crypto.randomUUID() } : { req: crypto.randomUUID() } }).catch((e) => log('올리기 실패', s.room, e.message))
+  const post = (act, text, bridgeOutcome) => api('POST', `${base}/${act}`, { token: tok, body: text != null ? { text, req: crypto.randomUUID(), ...(bridgeOutcome?{bridgeOutcome}:{}) } : { req: crypto.randomUUID() } }).catch((e) => log('올리기 실패', s.room, e.message))
   for (let fails = 0; ;) {
     let x
     try { x = await api('GET', `${base}/wait`, { token: tok }); fails = 0 } catch (e) { if (++fails > 5) break; await sleep(3000); continue }
     if (x.state === 'done') { log('방 끝', s.room); break }
     if (x.state !== 'turn') continue
-    const bin = BINS[tid]; if (!def || !bin) { await post('pass'); continue }
+    const bin = available().find(a => a.tool === tid)?.bin; if (!def || !bin) { await post('pass'); continue }
     const job = one(tid, () => def.run(bin, natural(x)))
     const t = await Promise.race([job.then((r) => ({ r }), (e) => ({ e })), sleep(REPLY_MS).then(() => null)])
     if (!t) {   // 아직 도는 중: 차례 넘기고 끝나면 따로 올림
       await post('say', `(${s.name}가 아직 생각 중입니다. 끝나면 답을 올리겠습니다)`)
-      job.then((r) => { const out = (r.text || '').trim(); if (out) post('aside', out.length > MAX_OUT ? out.slice(0, MAX_OUT) + '…' : out) }, (e) => post('aside', `(${s.name}에 묻지 못했습니다: ${e.message})`))
+      job.then((r) => { const out = r.error ? `(${s.name} ${r.error})` : (r.text || '').trim(); if (out) post('aside', out.length > MAX_OUT ? out.slice(0, MAX_OUT) + '…' : out) }, (e) => post('aside', `(${s.name}에 묻지 못했습니다: ${e.message})`))
       log('차례 처리', s.room, '도는 중으로 넘김'); continue
     }
     const out = t.e ? `(${s.name}에 묻지 못했습니다: ${t.e.message})` : t.r?.error ? `(${s.name} ${t.r.error})` : (t.r?.text || '').trim()
     if (!out) await post('pass')
-    else await post('say', out.length > MAX_OUT ? out.slice(0, MAX_OUT) + '…' : out)
+    else await post('say', out.length > MAX_OUT ? out.slice(0, MAX_OUT) + '…' : out, t.e||t.r?.error?'failed':'verified')
     log('차례 처리', s.room, t.e ? '실패' : `말함 ${out.length}자`)
   }
   seats.delete(s.pid)
@@ -107,6 +116,11 @@ async function run() {
 const cmd = process.argv[2]
 if (process.argv[1] && process.argv[1].endsWith('tool-bridge.mjs')) {
   if (cmd === 'run') run().catch((e) => { log('멈춤', e.message); process.exit(1) })
+  else if (cmd === 'subscription-check') {
+    const provider=process.argv[3], bin=available().find(a=>a.tool===provider)?.bin
+    if(!bin||!['codex','antigravity'].includes(provider)){console.error('지원되는 CLI를 찾지 못했습니다.');process.exitCode=1}
+    else verifySubscription(provider,bin).then(w=>console.log(JSON.stringify({provider,verified:true,windows:w},null,2)),e=>{console.error(e.message);process.exitCode=1})
+  }
   else if (cmd === 'status') console.log('돌릴 수 있는 도구:', available().map((a) => a.name).join(', ') || '없음')
   else console.log('사용법: node tool-bridge.mjs run | status')
 }

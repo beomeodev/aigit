@@ -13,7 +13,7 @@ import { guestMcp } from './guestmcp.mjs'
 
 export const WEB_MUX = '웹 연결'
 // 손님 종류(12-02 키링 추가). 손님 id = 참가자 harness(화면 아이콘). 아이디는 손님마다 따로라 글이 섞이지 않는다
-export const PRESETS = { pickle: { name: '피클 (웹)', user: 'aigit' }, keyring: { name: '키링 (웹)', user: 'keyring' }, dots: { name: '닷츠 (웹)', user: 'dots' }, grok: { name: '그록봇 (웹)', user: 'grok' } }   // 닷츠·그록봇(12-03): 둘 다 클라우드 컴퓨터의 브라우저로 사이트에 로그인해 일하므로 피클과 같은 길로 들어온다
+export const PRESETS = { pickle: { name: '피클 (웹)', user: 'aigit' }, keyring: { name: '키링 (웹)', user: 'keyring' }, dots: { name: '닷츠 (웹)', user: 'dots' }, grok: { name: '그록봇 (웹)', user: 'grok' }, bird: { name: '버드 (웹)', user: 'bird' } }   // 닷츠·그록봇(12-03): 둘 다 클라우드 컴퓨터의 브라우저로 사이트에 로그인해 일하므로 피클과 같은 길로 들어온다
 export const guestOf = (p) => (p && p.machine === 'tool' && p.mux === WEB_MUX ? p.harness || 'pickle' : null)
 const isGuest = (p, gid) => guestOf(p) === gid && p.state !== 'left'
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -119,7 +119,7 @@ export function startWebGuest({ PORT, HOME, rooms, R, save, bump, pushOrca, owne
         const items = shown.map((m, i) => { const at = start + i, mark = at === from && from > 0 && from < r.messages.length ? '<div class="new">여기부터 새 글</div>' : ''
           if (m.kind === 'note') return `${mark}<div class="note">${esc(m.text)}</div>`
           const txt = m.kind === 'card' ? `(카드: ${m.card?.question || m.card?.service || m.card?.site || m.card?.kind || ''})` : m.text
-          return `${mark}<div class="msg${m.kind === 'owner' ? ' owner' : ''}${m.by === p.id ? ' me' : ''}"><span class="who">${esc(m.kind === 'owner' ? who() : m.from)}</span><span class="t">${m.at ? kst(m.at) : ''}</span><div class="body">${esc(txt)}</div></div>` }).join('')
+          return `${mark}<div class="msg${m.kind === 'owner' ? ' owner' : ''}${m.by === p.id ? ' me' : ''}"><span class="who">${esc(m.kind === 'owner' ? (me.id === 'bird' ? '방 주인 · ' + who() : who()) : m.from)}</span><span class="t">${m.at ? kst(m.at) : ''}</span><div class="body">${esc(txt)}</div></div>` }).join('')
         p.webRead = r.messages.length; p.webSeenAt = Date.now(); save(r)
         return send(200, page(name(r, me.id), `<p class="mut"><a href="/">← 대화 목록</a></p><h1>${esc(name(r, me.id))}</h1>${RULE}<h2>대화 (최근 ${shown.length}개)</h2>${items || '<p class="mut">아직 글이 없습니다.</p>'}<h2 id="end">답하기</h2><form method="post" action="/r/${esc(r.id)}/say"><input type="hidden" name="req" value="${randomBytes(8).toString('hex')}"><label for="text">「${esc(p.name)}」 이름으로 보내기 · 다른 참가자는 방 주인이 부를 때 이 글을 함께 봅니다</label><textarea id="text" name="text" required maxlength="8000"></textarea><button>보내기</button></form><p class="mut"><a href="/r/${esc(r.id)}">새로 고침</a></p>`))
       }
