@@ -144,3 +144,41 @@ or third-party invocations. Other CLI providers are unchanged.
 
 ## F40: Aside watchdog
 The local AIGIT server samples both browser bridges every 10 seconds. It requires fresh completed probes, no active work, and transport errors on both bridges for at least 60 seconds; it then checks the macOS launchd GUI application labels twice. Only when no running Aside app/daemon is observed does it request `open -a Aside` (15-minute cooldown, maximum two requests per hour). It does not terminate or restart an existing process, open tabs, change authentication, or replay model requests. Stopped or stale bridges pause recovery. A persistent error with a running Aside process requires manual inspection. CROWN displays the latest 40 events; no raw browser details are exposed. A launch request is not proof of recovery; both fresh browser checks must succeed. The isolated experiment observed a spontaneous daemon replacement even with both bridges stopped, not evidence of bridge interference or an updater root cause.
+
+### Managed Aside tab recovery (opt-in, macOS local u0)
+
+The existing watchdog may now activate an already-running Aside app after its
+usual two fresh transport failures, grace period, repeated observations and
+persistent launch budget. It never kills the app. To enable managed tabs,
+identify the four existing tabs using `node browser-quota.mjs list`, then
+run once while the bridges are idle:
+
+`node aside-tabs.mjs seed GEMINI_CHAT GEMINI_USAGE MUSE_CHAT MUSE_USAGE`
+
+Use actual target IDs, not the placeholders. Both Muse tabs can have the same
+URL, so the initial assignment must be explicit. The seed validates exact
+routes in the selected local u0 profile. The bridges reconcile their own
+roles while idle every minute, create only missing tabs using macOS
+`open -a Aside URL`, and persist new IDs before retrying quota binding.
+No prompts, authentication, tab closing, or process termination are performed.
+A fresh successful quota reload and parser validation are required before
+publishing new usage; failed readings preserve last known evidence. Failed
+periodic readings retry after one minute; successful readings refresh at
+15-minute intervals. Each provider allows at most four OS tab opens per hour,
+including failed attempts and across service restarts.
+
+Gemini can reattach a unique exact route after target IDs change. Muse stores
+an opaque per-tab role tag in sessionStorage where supported; if restored
+tabs retain it, changed IDs can be reattached. Unknown or duplicate roles
+without sufficient evidence require owner review/re-seeding, not guessed
+navigation. A signed-out profile, parked window that cannot be activated,
+or changed/unrecognized page remains manual. This is automation for already
+authenticated desktop sessions, not login automation. A logged-in macOS GUI
+session must be available. To disable the feature stop the two bridges, move
+the two `aside-managed-*.json` role files out of the AIGIT home, and restart
+the bridges; existing quota bindings remain intact.
+
+Local model/browser simulation tests do not prove the live macOS/Aside
+interaction. Verify initial quota timestamps, deliberately close only a
+dedicated settings tab while idle, observe restoration, then check a
+whole-window/app closure and successful real replies before unattended use.

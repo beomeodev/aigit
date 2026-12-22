@@ -87,7 +87,7 @@ async function readTab(id,b,repl,now,refresh=false){
  return repl.run(`const a=${arg}; const safe=u=>{try{const p=new URL(u);return p.origin===a.origin&&!p.username&&!p.password?p.origin+p.pathname:null}catch{return null}}; const ts=await listBrowserTabs();const t=ts.filter(x=>x.targetId===a.target&&safe(x.url)===a.route);if(t.length!==1||!ts.some(x=>x.targetId!==a.target&&safe(x.url)))return null;const tab=await attachBrowserTab(a.target);if(safe(tab.url())!==a.route)return null;
  const read=()=>tab.evaluate(({id,now})=>{const text=(${quotaPageText})(id);return text===null?null:(${parseQuotaPage})(id,text,now)},{id:a.id,now:a.now});
  if(!a.refresh)return await read();
- const before=await tab.evaluate(()=>{const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};const drafts=[...document.querySelectorAll('textarea,[contenteditable="true"]')].filter(vis).some(e=>String(e.value??e.textContent??'').trim());const busy=[...document.querySelectorAll('button,[role="button"]')].filter(vis).some(e=>/^(?:응답 중지|생성 중지|Stop(?: response| generating)?)$/i.test(e.getAttribute('aria-label')||e.innerText||''));return drafts||busy?null:performance.timeOrigin});
+ const before=await tab.evaluate(()=>{const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};const drafts=[...document.querySelectorAll('textarea,[contenteditable="true"]')].filter(vis).some(e=>String(e.value??e.textContent??'').trim());const busy=[...document.querySelectorAll('[data-message-item][aria-busy="true"],[data-message-item] [aria-busy="true"]')].some(vis)||[...document.querySelectorAll('button,[role="button"]')].filter(vis).some(e=>/^(?:응답 중지|생성 중지|Stop(?: response| generating)?)$/i.test(e.getAttribute('aria-label')||e.innerText||''));return drafts||busy?null:performance.timeOrigin});
  if(typeof before!=='number'||safe(tab.url())!==a.route)return null;
  await tab.goto(tab.url());
  let reloaded=false;for(let i=0;i<16;i++){if(safe(tab.url())!==a.route)return null;if(await tab.evaluate(()=>performance.timeOrigin)>before){reloaded=true;break}await sleep(500)}if(!reloaded)return null;
@@ -97,13 +97,23 @@ async function readTab(id,b,repl,now,refresh=false){
  }
  for(let i=0;i<16;i++){if(safe(tab.url())!==a.route)return null;const rows=await read();if(rows)return rows;await sleep(500)}return null;`,60000);
 }
+// Only the explicitly managed settings target may be registered; a successful fresh
+// reload and parsed quota are required before replacing the last good evidence.
+export async function refreshQuotaBinding(id,b,repl,{home=HOME,now=Date.now}={}){
+ try{
+  const rows=await readTab(id,b,repl,now(),true)
+  if(!validate(id,rows,now()))return false
+  fs.mkdirSync(home,{recursive:true,mode:0o700});write(bindFile(home,id),b);write(files(home,id),rows)
+  return true
+ }catch{return false}
+}
 export function browserQuotaCollector(id,repl,{home=HOME,now=Date.now}={}){
- let last=0,inflight=false
+ let last=-Infinity,lastTarget=null,inflight=false,success=false
  return async()=>{
   const at=now(),b=quotaBinding(id,home)
-  if(!b||inflight||at-last<15*60000)return false
-  last=at;inflight=true
-  try{const rows=await readTab(id,b,repl,at,true);if(!validate(id,rows,now()))return false;write(files(home,id),rows);return true}catch{return false}finally{inflight=false}
+  if(!b||inflight||(lastTarget===b.targetId&&at-last<(success?15:1)*60000))return false
+  last=at;lastTarget=b.targetId;inflight=true;success=false
+  try{const rows=await readTab(id,b,repl,at,true);if(!validate(id,rows,now()))return false;write(files(home,id),rows);success=true;return true}catch{return false}finally{inflight=false}
  }
 }
 export function mergeBrowserQuota(agents,home=HOME,now=Date.now()){

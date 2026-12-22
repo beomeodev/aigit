@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url'
 import {ownerName,HOME} from './settings.mjs'
 import {MuseRepl,museError,museThreadUrl} from './muse-repl.mjs'
 import {browserQuotaCollector} from './browser-quota.mjs'
+import {managedTabRepair} from './aside-tabs.mjs'
 import {normalizeMuseProblem} from './connection-health.mjs'
 const PORT=Number(process.env.AGENTTALK_PORT||48610)
 const ASIDE=process.env.ASIDE_BIN||path.join(os.homedir(),'.local/bin/aside')
@@ -123,10 +124,11 @@ async function run(){
   fs.writeFileSync(LOCK,String(process.pid),{mode:0o600})
   const browser=new MuseBrowser(),attempted=new Set(),seats=new Set()
   const collectQuota=browserQuotaCollector('muse',browser.repl.transport)
+  const repairTabs=managedTabRepair('muse',browser.repl.transport)
   let ready=false,problem='checking',busy=false,checking=null,checkedAt=null,chain=Promise.resolve()
   const clean=()=>{browser.close();try{if(fs.readFileSync(LOCK,'utf8')===String(process.pid))fs.unlinkSync(LOCK)}catch{}}
   process.on('exit',clean);for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{clean();process.exit(0)})
-  const check=()=>{if(busy||checking)return;checking=(async()=>{try{await browser.status({reconnect:true});ready=true;problem='checking';if(!busy)await collectQuota()}catch(e){const next=normalizeMuseProblem(e?.problem);if(ready||next!==problem)log('뮤즈 화면 확인 실패',next);ready=false;problem=next}finally{checkedAt=Date.now();checking=null}})()}
+  const check=()=>{if(busy||checking)return;checking=(async()=>{try{const repair=await repairTabs();if(repair.problem)throw museError(repair.problem);if(repair.enabled)browser.repl.targetId=repair.chat;await browser.status({reconnect:!repair.enabled});ready=true;problem='checking';if(!busy&&!repair.quotaUpdated&&!repair.quotaPending)await collectQuota()}catch(e){const next=normalizeMuseProblem(e?.problem);if(ready||next!==problem)log('뮤즈 화면 확인 실패',next);ready=false;problem=next}finally{checkedAt=Date.now();checking=null}})()}
   const heartbeat=()=>api('POST','/api/muse',{body:{ready,problem,busy,checkedAt}})
   const timer=setInterval(check,12000);timer.unref();void check()
   function queue(fn){const job=chain.then(fn,fn);chain=job.catch(()=>{});return job}
@@ -140,7 +142,7 @@ async function run(){
         if(t.state!=='turn')continue
         const out=await queue(async()=>{
           busy=true
-          try{if(checking)await checking;return await handleMuseTurn(browser,t,s.room,{attempted,stillActive:async()=>{const h=await heartbeat();return h.seats?.some(x=>x.room===s.room&&x.pid===s.pid)}})}
+          try{if(checking)await checking;if(!ready)throw museError(problem);return await handleMuseTurn(browser,t,s.room,{attempted,stillActive:async()=>{const h=await heartbeat();return h.seats?.some(x=>x.room===s.room&&x.pid===s.pid)}})}
           catch(e){const code=normalizeMuseProblem(e?.problem);log('뮤즈 요청 처리 실패',code);if(code.startsWith('aside')||['no_tab','multiple_tabs','tab_changed','wrong_page','composer','draft','busy'].includes(code)){ready=false;problem=code}return {bridgeOutcome:'failed',text:'(뮤즈: '+museError(code).message+')',req:'muse-'+hash(t.turnId||'')}}
           finally{busy=false}
         })

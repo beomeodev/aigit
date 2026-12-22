@@ -21,6 +21,7 @@ import { readCodexQuota } from './crown-quota.mjs'
 import { verifySubscription, subscriptionFailureReason } from './subscription-guard.mjs'
 import {mergeBrowserQuota} from './browser-quota.mjs'
 import {asideWatchdog} from './aside-recovery.mjs'
+import {managedAsideEnabled} from './aside-tabs.mjs'
 import {recordBridgeOutcome,latestBridgeOutcomes} from './availability-evidence.mjs'
 import { available as availableTools } from './tool-bridge.mjs'
 import { authenticateController, readController } from './crown-controller-auth.mjs'
@@ -212,7 +213,7 @@ const toolMachine = () => ({ id: TOOL, label: '도구', error: null, sessions: D
 let geminiAgentSeen = 0, geminiAgentReady = false, geminiAgentProblem = 'checking'
 let museProbe={},geminiProbe={}
 const probeBody=b=>({busy:b.busy===false?false:true,checkedAt:Number.isSafeInteger(b.checkedAt)?b.checkedAt:null})
-const recovery=asideWatchdog({file:path.join(HOME,'aside-recovery.json'),observe:()=>({
+const recovery=asideWatchdog({file:path.join(HOME,'aside-recovery.json'),allowRunning:()=>managedAsideEnabled(HOME),observe:()=>({
   bridges:[{seen:museSeen,ready:museReady,problem:museProblem,...museProbe},{seen:geminiAgentSeen,ready:geminiAgentReady,problem:geminiAgentProblem,...geminiProbe}],
   active:[...rooms.values()].some(r=>r.turn||Object.keys(r.active||{}).length||r.queue?.length)||asideList.some(s=>s.status==='running')
 })})
