@@ -20,8 +20,6 @@ import { crownCore } from './crown-core.mjs'
 import { readCodexQuota } from './crown-quota.mjs'
 import { verifySubscription, subscriptionFailureReason } from './subscription-guard.mjs'
 import {mergeBrowserQuota} from './browser-quota.mjs'
-import {pickleObservation} from './pickle-quota.mjs'
-import {androidObservation} from './android-quota.mjs'
 import {asideWatchdog} from './aside-recovery.mjs'
 import {recordBridgeOutcome,latestBridgeOutcomes} from './availability-evidence.mjs'
 import { available as availableTools } from './tool-bridge.mjs'
@@ -33,7 +31,6 @@ import { NAME as PICKLE_SLACK_NAME } from './pickle-slack-common.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
 fs.mkdirSync(path.join(HOME, 'rooms'), { recursive: true, mode: 0o700 })
 fs.chmodSync(HOME, 0o700)
-const pickleQuota=pickleObservation(HOME),androidQuota=androidObservation(HOME)
 const TF = path.join(HOME, 'owner.token')
 const readTok = () => { try { return fs.readFileSync(TF, 'utf8').trim() } catch { return '' } }
 const OWNER = /^[0-9a-f]{48}$/.test(readTok()) ? readTok() : R.rid(24)
@@ -449,7 +446,9 @@ http.createServer(async (q, s) => {
         case 'create': return send(crown.create(body,await peerList()))
         case 'plan': return send(crown.plan(body.id,await peerList()))
         case 'dispatch': return send(crown.send(body,await peerList()))
-        case 'quota': return send(crown.quota(body))
+        case 'quota':
+          if(['pickle','bird'].includes(body.pool))throw bad('사용량 추적 비활성화',410)
+          return send(crown.quota(body))
         case 'subscription-codex':
         case 'subscription-antigravity': {
           if(q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1'||Object.keys(body).length!==1)throw bad('권한 없음',403)
@@ -476,12 +475,12 @@ http.createServer(async (q, s) => {
     if(seg[1]==='pickle-quota'){
       if(!isOwner||q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1')throw bad('권한 없음',403)
       if(q.method!=='POST'||seg.length!==2)throw bad('없는 한도 동작',404)
-      try{return send({accepted:pickleQuota.accept(body)})}catch{throw bad('피클 한도 형식 미확인',400)}
+      throw bad('피클 사용량 추적 비활성화',410)
     }
     if (seg[1] === 'crown-usage') {
       if(!isOwner) throw bad('권한 없음',403)
       if(q.method!=='GET'||seg.length!==2) throw bad('없는 한도 조회 동작',404)
-      return send({agents:mergeBrowserQuota(androidQuota.merge(pickleQuota.merge(crown.usage())),HOME).filter(a=>a.id!=='dots')})
+      return send({agents:mergeBrowserQuota(crown.usage(),HOME).filter(a=>['codex','antigravity','gemini-agent','muse'].includes(a.id))})
     }
     if(seg[1]==='availability-evidence'){
       if(!isOwner||q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1')throw bad('권한 없음',403)

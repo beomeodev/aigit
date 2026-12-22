@@ -58,6 +58,12 @@ test('isolated AIGIT + CROWN: owner task routed to real room, response verified,
   const api=async(...a)=>{const r=await req(...a);assert.equal(r.status,200,JSON.stringify(r.j));return r.j}
   assert.equal((await req('GET','crown',undefined,plugin)).status,403);assert.equal((await req('POST','crown',{action:'quota',pool:'gemini-agent',label:'daily',remaining:100},'fake')).status,403)
   assert.equal((await req('POST','crown',{action:'subscription-antigravity'},plugin)).status,403)
+  const usage=await api('GET','crown-usage')
+  assert.deepEqual(usage.agents.map(a=>a.id).sort(),['antigravity','codex','gemini-agent','muse'])
+  assert.equal((await api('GET','crown')).agents.length,7)
+  for(const pool of ['pickle','bird'])assert.equal((await req('POST','crown',{action:'quota',pool,label:'daily',remaining:99})).status,410)
+  assert.equal((await req('POST','pickle-quota',{})).status,410)
+  assert.equal(fs.existsSync(path.join(home,'pickle-quota.json')),false)
   await api('POST','gemini-agent',{ready:true});const draft=await api('POST','crown',{action:'create',category:'research',text:'return harmless TEST_OK only'});assert.equal((await api('GET','rooms')).rooms.length,0)
   const target=draft.recommendations.find(x=>x.provider==='gemini-agent').target;const d=await api('POST','crown',{action:'dispatch',id:draft.id,target,allowUnknown:true});assert.equal(d.state,'awaiting-reply');const room=d.target.room,seat=(await api('POST','gemini-agent',{ready:true})).seats.find(s=>s.room===room),tok=seat.code.split('.')[2]
   assert.equal((await req('POST','crown',{action:'review',id:draft.id,verdict:'accept'},tok)).status,403);assert.equal((await req('GET','rooms/'+room,undefined,plugin)).status,403)

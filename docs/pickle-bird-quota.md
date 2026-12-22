@@ -1,3 +1,5 @@
+> **Retired:** Pickle and Bird usage tracking is disabled. The following is historical design documentation only. Do not run collectors or provision devices. Chat, delegation and reporting remain supported. Existing observations are not deleted.
+
 # Pickle / NAVER Bird automatic quota collection (F43)
  
 ## Pickle: no Android dependency if authenticated usage events are available

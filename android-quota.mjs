@@ -2,11 +2,10 @@
 // calls, screenshot upload, device unlocking, notification reading or purchases.
 import fs from 'node:fs'
 import path from 'node:path'
-import {createHash,randomUUID} from 'node:crypto'
+import {randomUUID} from 'node:crypto'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {pathToFileURL} from 'node:url'
-import {HOME} from './settings.mjs'
 const exec=promisify(execFile)
 const specs={bird:{package:'com.naver.nep',header:/^사용량[·ㆍ・\s]*저장\s*공간$/,anchor:'오늘 사용량',reset:/매일\s*(?:오전|새벽)\s*4시(?:에)?\s*초기화/,nav:/^(?:사용량[·ㆍ・\s]*저장\s*공간|사용량)$/},pickle:{package:'com.pickle.client',header:/^나의 피클$/,anchor:'일일 사용량 한도',reset:/매일\s*(?:오전|새벽)\s*4시(?:에)?\s*(?:한도가\s*)?초기화/,nav:/^나의 피클$/}}
 const pct=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=100
@@ -117,20 +116,7 @@ export async function collectAndroid({provider,transport,refresh=false,now=Date.
  const w=parseAndroidQuota(provider,xml,now());if(!w)throw Error('usage_screen_unverified')
  return w
 }
-async function main(){
- const [cmd,provider,serial,mode]=process.argv.slice(2)
- if(!['once','run'].includes(cmd)||!Object.hasOwn(specs,provider)||cmd==='run'&&mode!=='--dedicated'||cmd==='once'&&mode!==undefined)throw Error('usage: node android-quota.mjs once|run bird|pickle USB_SERIAL [--dedicated]')
- const transport=adbTransport(serial),q=androidObservation(HOME)
- fs.mkdirSync(HOME,{recursive:true,mode:0o700});const lock=path.join(HOME,'android-quota-'+createHash('sha256').update(serial).digest('hex').slice(0,24)+'.pid')
- try{fs.writeFileSync(lock,String(process.pid),{mode:0o600,flag:'wx'})}catch{throw Error('device_collector_locked')}
- const release=()=>{try{if(fs.readFileSync(lock,'utf8')===String(process.pid))fs.unlinkSync(lock)}catch{}}
- process.on('exit',release);for(const sig of ['SIGINT','SIGTERM'])process.on(sig,()=>process.exit(0))
- try{
-  do{
-   try{const w=await collectAndroid({provider,transport,refresh:cmd==='run'});q.accept(provider,w);console.log(JSON.stringify({provider,...w}))}
-   catch(e){console.error('Android quota: '+(['app_not_foreground','authorized_usb_required','usage_navigation_unverified','usage_screen_unverified'].includes(e.message)?e.message:'collection_failed'));if(cmd==='once')process.exitCode=1}
-   if(cmd==='run')await sleep(15*60000)
-  }while(cmd==='run')
- }finally{release()}
+// Legacy parsing helpers remain available for historical observations and tests.
+if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){
+ console.error('Android quota: tracking disabled for Pickle and Bird');process.exitCode=1
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href)main().catch(()=>{console.error('Android quota: configuration/device unavailable');process.exitCode=1})
