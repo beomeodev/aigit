@@ -18,6 +18,19 @@ import {
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aigit-pk-test-'))
 
+// A spawned Node helper may take longer than one second to start on a busy Mac
+// during the parallel suite. Wait for the actual state, with a bounded deadline.
+async function waitForPasskey(predicate, onPoll = () => {}) {
+  const deadline = performance.now() + 10000
+  for (;;) {
+    const st = passkeyStatus()
+    onPoll(st)
+    if (predicate(st)) return st
+    assert.ok(performance.now() < deadline, 'fake helper did not reach expected state: ' + st.state)
+    await new Promise((r) => setTimeout(r, 25))
+  }
+}
+
 function makeFakeHelper(dir, name, scriptBody) {
   const js = path.join(dir, name)
   fs.writeFileSync(js, `#!/usr/bin/env node\n${scriptBody}\n`, { mode: 0o755 })
@@ -111,26 +124,29 @@ test('startPasskeyLogin streams qr -> status -> done -> calls onDone without lea
     const outPath = process.argv[outIdx + 1]
     console.log(JSON.stringify({ event: 'status', state: 'initializing' }))
     setTimeout(() => console.log(JSON.stringify({ event: 'qr', url: 'FIDO:/9999888877776666' })), 25)
-    setTimeout(() => console.log(JSON.stringify({ event: 'status', state: 'waiting_touch' })), 60)
-    setTimeout(() => {
+    const gate = setInterval(() => {
+      if (!fs.existsSync(path.join(path.dirname(outPath), 'fixture-continue'))) return
+      clearInterval(gate)
+      console.log(JSON.stringify({ event: 'status', state: 'waiting_touch' }))
       fs.mkdirSync(path.dirname(outPath), { recursive: true })
       fs.writeFileSync(outPath, JSON.stringify({ login_session_token: 'ls_secret_never_printed' }), { mode: 0o600 })
       console.log(JSON.stringify({ event: 'done', user_id: 'user-test-1', expires_at: '2026-12-15T00:00:00Z', saved: true }))
-    }, 100)
+    }, 25)
   `)
   const prev = process.env.AIGIT_PASSKEY_BIN
   process.env.AIGIT_PASSKEY_BIN = fake
   try {
     let connected = false
     startPasskeyLogin({ home, onDone: async () => { connected = true; return '피클을 연결했습니다.' } })
-    let sawQr = false, finalSt = null
-    for (let i = 0; i < 60; i++) {
-      await new Promise((r) => setTimeout(r, 25))
-      const st = passkeyStatus()
+    let sawQr = false
+    const finalSt = await waitForPasskey(st => !st.active, st => {
       assert.ok(!JSON.stringify(st).includes('ls_secret_never_printed'))
-      if (st.qr) { sawQr = true; assert.match(st.qr, /^<svg/) }
-      if (st.done) { finalSt = st; break }
-    }
+      if (st.qr && !sawQr) {
+        sawQr = true
+        assert.match(st.qr, /^<svg/)
+        fs.writeFileSync(path.join(home, 'fixture-continue'), '')
+      }
+    })
     assert.equal(sawQr, true)
     assert.equal(connected, true)
     assert.equal(finalSt?.done, true)
@@ -153,7 +169,7 @@ test('startPasskeyLogin surfaces structured error codes and cancel stops running
     setTimeout(() => {
       console.log(JSON.stringify({ event: 'error', code: 'bluetooth_denied', message: 'Bluetooth permission denied' }))
       process.exit(2)
-    }, 30)
+    }, 1250) // Deliberately exceeds the old one-second polling limit.
   `)
   const hangFake = makeFakeHelper(dir, 'fake-hang.mjs', `
     console.log(JSON.stringify({ event: 'qr', url: 'FIDO:/1111222233334444' }))
@@ -163,22 +179,14 @@ test('startPasskeyLogin surfaces structured error codes and cancel stops running
   try {
     process.env.AIGIT_PASSKEY_BIN = errFake
     startPasskeyLogin({ home })
-    let st
-    for (let i = 0; i < 40; i++) {
-      await new Promise((r) => setTimeout(r, 25))
-      st = passkeyStatus()
-      if (!st.active) break
-    }
+    const st = await waitForPasskey(st => !st.active)
     assert.equal(st.state, 'error')
     assert.equal(st.errorCode, 'bluetooth_denied')
     assert.equal(st.qr, null)
 
     process.env.AIGIT_PASSKEY_BIN = hangFake
     startPasskeyLogin({ home })
-    for (let i = 0; i < 40; i++) {
-      await new Promise((r) => setTimeout(r, 25))
-      if (passkeyStatus().qr) break
-    }
+    await waitForPasskey(st => !!st.qr || !st.active)
     assert.ok(passkeyStatus().qr)
     cancelPasskeyLogin()
     assert.equal(passkeyStatus().active, false)

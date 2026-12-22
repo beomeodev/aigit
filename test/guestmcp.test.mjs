@@ -9,6 +9,8 @@ const D = path.resolve(import.meta.dirname, '..'), nap = (ms) => new Promise((k)
 test('웹 손님 MCP: 로그인·도구·이벤트·무효화', { timeout: 90000 }, async () => {
   const H = fs.mkdtempSync(path.join(os.tmpdir(), 'aigit-m-')), PORT = 48985, GP = PORT + 20, B = `http://127.0.0.1:${GP}`
   // 웹훅 받는 쪽(ChatGPT 대신): 확인 요청은 challenge를 돌려주고, 이벤트는 모아 둔다
+  const calls=[];const management=http.createServer((q,r)=>{let raw='';q.on('data',x=>raw+=x);q.on('end',()=>{calls.push({url:q.url,auth:q.headers.authorization,body:JSON.parse(raw)});r.writeHead(200,{'content-type':'application/json'});r.end(JSON.stringify({ok:true}));});}).listen(0,'127.0.0.1');
+  await nap(100);
   const got = [], SECRET = 'whsec_' + randomBytes(32).toString('base64')
   const hook = http.createServer((q, s) => { let d = ''; q.on('data', (x) => (d += x)); q.on('end', () => {
     const j = JSON.parse(d); got.push({ h: q.headers, d, j })
@@ -16,7 +18,7 @@ test('웹 손님 MCP: 로그인·도구·이벤트·무효화', { timeout: 90000
     s.writeHead(204); s.end() }) }).listen(0, '127.0.0.1')
   await nap(100); const HOOK = `http://127.0.0.1:${hook.address().port}/hook`
   fs.writeFileSync(path.join(H, 'web.json'), JSON.stringify({ on: true, url: B + '/', guests: [] }), { mode: 0o600 })
-  const sv = spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), AGENTTALK_TEST_WEBHOOK_HTTP: '1' }, stdio: 'ignore' })
+  const sv = spawn('node', [path.join(D, 'server.mjs')], { env: { ...process.env, AGENTTALK_HOME: H, AGENTTALK_NO_OFFICE: '1', AGENTTALK_NO_AUTOUPDATE: '1', AGENTTALK_LOCAL_PEERS: 'python', AGENTTALK_PORT: String(PORT), AGENTTALK_TEST_WEBHOOK_HTTP: '1', CROWN_HOME:H, CROWN_PORT:String(management.address().port) }, stdio: 'ignore' })
   try {
     for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${PORT}/api/hello`); break } catch { await nap(100) } }
     const own = fs.readFileSync(path.join(H, 'owner.token'), 'utf8').trim()
@@ -51,6 +53,17 @@ test('웹 손님 MCP: 로그인·도구·이벤트·무효화', { timeout: 90000
     const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } })
     assert.ok(init.result.capabilities.events); assert.ok(init.result.capabilities.tools)
     assert.deepEqual((await rpc('tools/list')).result.tools.map((t) => t.name), ['aigit_rooms', 'aigit_read', 'aigit_say', 'aigit_profile'])
+    const request={name:'crown_management_list',arguments:{kind:'todo'}};
+    assert.equal((await rpc('tools/call',request)).result.isError,true);
+    const tokenRows=JSON.parse(fs.readFileSync(path.join(H,'guest-mcp.json'),'utf8')).tokens;
+    const entry=tokenRows[createHash('sha256').update(tok.access_token).digest('hex')];
+    const identity=createHash('sha256').update(JSON.stringify([entry.gid,entry.client,entry.salt])).digest('hex'),managementToken=randomBytes(32).toString('base64url'),grantId=randomBytes(16).toString('hex');
+    const grants=role=>fs.writeFileSync(path.join(H,'management-access.json'),JSON.stringify({version:1,grants:role?[{identity,id:grantId,role,token:managementToken}]:[]}),{mode:0o600});
+    grants('read');assert.ok((await rpc('tools/list')).result.tools.some(t=>t.name==='crown_management_list'));
+    assert.equal((await rpc('tools/call',request)).result.structuredContent.ok,true);
+    assert.deepEqual(calls,[{url:'/api/internal/management',auth:'Bearer '+managementToken,body:{action:'list',args:{kind:'todo'}}}]);
+    assert.equal((await rpc('tools/call',{name:'crown_management_change',arguments:{}})).result.isError,true);
+    grants(null);assert.equal((await rpc('tools/call',request)).result.isError,true);assert.equal(calls.length,1);
     assert.match(init.result.instructions, /aigit_profile/)
     // 이름·아바타: 에이전트가 알려 준 원래 이름·사진을 그대로 쓴다. 주인 같은 이름·PNG/JPG가 아닌 파일은 거절
     const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4a10000000049454e44ae426082', 'hex')
@@ -124,5 +137,5 @@ test('웹 손님 MCP: 로그인·도구·이벤트·무효화', { timeout: 90000
     await api('POST', 'setup/web/pass', { id: 'dots' })
     assert.equal((await tk({ grant_type: 'authorization_code', code: oldCode, code_verifier: ver, client_id: reg.client_id, redirect_uri: CB })).error, 'invalid_grant')
     assert.equal((await rpc('ping', {}, tok2.access_token)).status, 401)
-  } finally { sv.kill(); hook.close(); await nap(200); fs.rmSync(H, { recursive: true, force: true }) }
+  } finally { sv.kill(); hook.close(); management.close(); await nap(200); fs.rmSync(H, { recursive: true, force: true }) }
 })
