@@ -7,16 +7,16 @@ import {seedManagedTabs,managedTabRepair} from '../aside-tabs.mjs'
 function fixture(t,id='muse'){
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'managed-tabs-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}))
  const chatURL=id==='muse'?'https://muse.ai/':'https://gemini.google.com/agent',quotaURL=id==='muse'?chatURL:'https://gemini.google.com/usage'
- let at=1000000,serial=0,tabs=[{targetId:'chat',url:chatURL},{targetId:'quota',url:quotaURL}],opens=[],bound=[],bindOK=true
+ let at=1000000,serial=0,tabs=[{targetId:'chat',url:chatURL},{targetId:'quota',url:quotaURL}],opens=[],bound=[],bindOK=true,clean=false
  const tags=new Map(),scope=t=>({url:()=>t.url,evaluate:async(fn,arg)=>{
   if(typeof arg==='string')return tags.get(t.targetId)===arg
   tags.set(t.targetId,arg.value);return true
  }})
  const repl={run:async body=>new Function('listBrowserTabs','attachBrowserTab','return (async()=>{'+body+'})()')(async()=>tabs.map(x=>({...x})),async target=>scope(tabs.find(x=>x.targetId===target)))}
- const opts={home,supported:true,now:()=>at,delay:async()=>{},open:url=>{opens.push(url);tabs.push({targetId:'new'+(++serial),url})},bind:async(id,b)=>{bound.push(b);if(!bindOK)return false;fs.writeFileSync(path.join(home,'browser-quota-tab-'+id+'.json'),JSON.stringify(b));return true}}
+ const opts={home,supported:true,now:()=>at,delay:async()=>{},isCleanMuse:async()=>clean,open:url=>{opens.push(url);tabs.push({targetId:'new'+(++serial),url})},bind:async(id,b)=>{bound.push(b);if(!bindOK)return false;fs.writeFileSync(path.join(home,'browser-quota-tab-'+id+'.json'),JSON.stringify(b));return true}}
  const setup=()=>seedManagedTabs(id,'chat','quota',{home,repl,supported:true})
  let repair=managedTabRepair(id,repl,opts)
- return {setup,home,opens,bound,tags,repair:()=>repair({force:true}),restart:()=>{repair=managedTabRepair(id,repl,opts)},set:v=>{tabs=v},setBind:v=>{bindOK=v},tick:ms=>{at+=ms},chatURL,quotaURL}
+ return {setup,home,opens,bound,tags,repair:()=>repair({force:true}),restart:()=>{repair=managedTabRepair(id,repl,opts)},set:v=>{tabs=v},setBind:v=>{bindOK=v},setClean:v=>{clean=v},tick:ms=>{at+=ms},chatURL,quotaURL}
 }
 test('explicit Muse pair is preserved and initially rebound without new tabs',async t=>{
  const f=fixture(t);await f.setup();let r=await f.repair()
@@ -49,4 +49,14 @@ test('known tab on wrong page is not navigated and durable open budget limits re
  assert.equal((await f.repair()).problem,'tab_changed');assert.equal(f.opens.length,0)
  f.set([]);await f.repair();f.set([]);f.restart();await f.repair();assert.equal(f.opens.length,4)
  f.set([]);f.restart();assert.equal((await f.repair()).problem,'no_tab');assert.equal(f.opens.length,4)
+})
+
+test('sole untagged restored Muse root is reused only with positive clean idle chat evidence',async t=>{
+ const f=fixture(t);await f.setup();f.set([{targetId:'restored',url:f.chatURL}])
+ assert.equal((await f.repair()).problem,'multiple_tabs');assert.equal(f.opens.length,0)
+ f.setClean(true);const r=await f.repair();assert.equal(r.chat,'restored');assert.equal(r.quotaUpdated,true);assert.deepEqual(f.opens,[f.quotaURL])
+})
+test('tagged Gemini chat wins over duplicate exact route without closing any tab',async t=>{
+ const f=fixture(t,'gemini-agent');await f.setup();f.set([{targetId:'a',url:f.chatURL},{targetId:'b',url:f.chatURL}]);f.tags.set('a',f.tags.get('chat'))
+ const r=await f.repair();assert.equal(r.chat,'a');assert.equal(r.quotaUpdated,true);assert.deepEqual(f.opens,[f.quotaURL])
 })
