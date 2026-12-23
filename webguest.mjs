@@ -128,5 +128,6 @@ export function startWebGuest({ PORT, HOME, rooms, R, save, bump, pushOrca, owne
   })
   const loginForm = (err) => `<h1>AIGIT 로그인</h1><p class="mut">에이지트 대화방 웹 연결입니다. 방 주인이 알려 준 아이디와 비밀번호로 로그인해 주세요.</p>${err ? `<p class="bad">${esc(err)}</p>` : ''}<form method="post" action="/login"><label for="user">아이디</label><input id="user" name="user" autocomplete="username" required><label for="pass">비밀번호</label><input id="pass" name="pass" type="password" autocomplete="current-password" required><button>로그인</button></form>`
   srv.on('error', (e) => console.error('웹 연결', e.message)).listen(PORT + 20, '127.0.0.1')
-  return { srv, notify: M.notify, busy: M.busyOf }
+  return { srv, notify: M.notify, busy: M.busyOf, deliveryStates: M.deliveryStates }
 }
+
