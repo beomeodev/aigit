@@ -1,3 +1,4 @@
+import {reportCapture} from './agent-reports.mjs'
 // Consumer Gemini Agent browser bridge. Uses the same Aside REPL as Muse, but never clicks
 // anything except a uniquely identified Send button on the explicitly verified Agent page.
 import fs from 'node:fs'
@@ -107,6 +108,18 @@ export class AsideRepl {
 
 // JSON-encode all configuration/prompt strings, never interpolate them as executable code.
 // Require a real, already-open Agent tab; one-shot REPL-owned tabs may disappear at exit.
+export function geminiReportRows(){
+ const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!e.closest('[aria-hidden="true"]')}
+ const groups=new Map()
+ for(const e of document.querySelectorAll('[data-model-response-turn-id] [data-inline-copy-host]')){
+  if(!visible(e)||e.querySelector('textarea,input,[contenteditable="true"]'))continue
+  if([...e.querySelectorAll('[data-inline-copy-host]')].some(visible))continue
+  const id=e.closest('[data-model-response-turn-id]')?.getAttribute('data-model-response-turn-id')
+  if(!id)continue
+  const t=String(e.innerText||'').trim(),a=groups.get(id)||[];if(t&&!a.includes(t))a.push(t);groups.set(id,a)
+ }
+ return [...groups].map(([id,a])=>({id,text:a.join('\n\n')}))
+}
 export class AgentBrowser {
   constructor(cfg, repl = new AsideRepl()) { this.cfg = cfg; this.repl = repl; this.targetId = null }
   attach() {
@@ -127,6 +140,13 @@ export class AgentBrowser {
     if (typeof result?.targetId !== 'string' || !result.state || (this.targetId && result.targetId !== this.targetId)) throw err('Gemini Agent 탭을 확실히 식별하지 못했습니다.')
     this.targetId = result.targetId
     return result.state
+  }
+  async reportSnapshot(){
+    const reader=pageState.toString().replace(/^\s*\/\/[^\n]*$/gm,'')
+    const result=this.checkAttach(await this.repl.run(`${this.attach()} return {targetId:chosen.targetId,snapshot:await ga.evaluate(s=>{const state=(${reader})(s);return {state,rows:state.busy||state.draft?[]:(${geminiReportRows})()}},${JSON.stringify(this.cfg.selectors)})}`))
+    if(result?.targetId!==this.targetId||!result.snapshot)throw Error('report_tab_changed')
+    checkedState(result.snapshot.state,this.cfg)
+    return result.snapshot.rows
   }
   async status({ reconnect=false }={}) {
     try { return checkedState(await this.snapshot(), this.cfg) }
@@ -205,6 +225,7 @@ async function run() {
   process.on('exit',clean); for(const sig of ['SIGINT','SIGTERM'])process.on(sig,()=>{clean();process.exit(0)})
   const heartbeat=async()=>{try{return await api('POST','/api/gemini-agent',{ready,problem,busy,checkedAt})}catch{return {seats:[]}}}
   const timer=setInterval(()=>{heartbeat()},8000); timer.unref()
+  const captures=new Map();let reportProblem='';const captureFor=room=>{if(!captures.has(room))captures.set(room,reportCapture(HOME,'gemini-agent',room+':'+cfg.url));return captures.get(room)}
   let lastProblem='',quotaPending=false,quotaUpdated=false
   const check=async()=>{try{const repair=await repairTabs();quotaPending=!!repair.quotaPending;quotaUpdated=!!repair.quotaUpdated;if(repair.problem)throw err('Aside 자동 탭 복구 대기 중',repair.problem);if(repair.enabled)browser.targetId=repair.chat;await browser.status({reconnect:!repair.enabled});ready=true;problem='checking';lastProblem=''}catch(e){ready=false;problem=normalizeGeminiProblem(e?.problem); const m=safeError(e); if(m!==lastProblem){console.log(m);lastProblem=m}}finally{checkedAt=Date.now()}}
   try {
@@ -213,12 +234,14 @@ async function run() {
       const {seats=[]}=await heartbeat(); if(seats.length!==1){seat=null;await sleep(5000);continue}
       seat=seats[0];const token=seat.code.split('.').slice(2).join('.'),base=`/api/rooms/${seat.room}`
       try {
+        let capture
+        if(ready){try{capture=captureFor(seat.room);const result=await capture.scan(await browser.reportSnapshot(),data=>api('POST',base+'/agent-report',{participantId:seat.pid,...data}));if(result.added)console.log('Gemini 자동 보고 '+result.added+'건');reportProblem=''}catch(e){const code=/^report_[a-z_]+$/.test(e.message)?e.message:'report_unavailable';if(code!==reportProblem)console.log('Gemini 자동 보고 대기: '+code);reportProblem=code}}
         const t=await api('GET',base+'/wait',undefined,token)
         if(t.state==='done'){seat=null;continue}
         if(t.state!=='turn'){seat=null;continue}
         let out
         busy=true
-        try { if(!ready)throw err('Gemini Agent 화면이 준비되지 않았습니다. Aside에서 로그인하고 probe로 확인해 주세요.'); out=await handleTurn(browser,j,t,{stillActive:async()=>{const current=await heartbeat();return current.seats?.length===1&&current.seats[0].room===seat.room&&current.seats[0].pid===seat.pid}}) }
+        try { if(!ready)throw err('Gemini Agent 화면이 준비되지 않았습니다. Aside에서 로그인하고 probe로 확인해 주세요.'); const held=capture?.hold();out=await handleTurn(browser,j,t,{stillActive:async()=>{const current=await heartbeat();return current.seats?.length===1&&current.seats[0].room===seat.room&&current.seats[0].pid===seat.pid}});if(held&&!out.pass)capture?.release() }
         catch(e){ if(e?.problem&&e.problem!=='unknown'){ready=false;problem=normalizeGeminiProblem(e.problem)};out={bridgeOutcome:'failed',text:`(Gemini Agent: ${safeError(e)})`,req:`gemini-error-${hash(t.turnId || '')}`}}
         const method=out.pass?'pass':'say',body={req:out.req||randomBytes(16).toString('hex'),...(out.text?{text:out.text,bridgeOutcome:out.bridgeOutcome||'verified'}: {})}
         // Retrying the local API uses the exact same request ID, not another browser submission.

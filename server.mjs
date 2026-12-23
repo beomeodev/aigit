@@ -1,3 +1,4 @@
+import {appendAgentReport,collectAgentReports,reportProvider} from './agent-reports.mjs'
 // 에이전트톡 서버. 127.0.0.1에만 열리고, 다른 컴퓨터는 SSH 역방향 통로(-R, 상대 쪽도 127.0.0.1)로만 붙는다.
 import { createHash } from 'node:crypto'
 import http from 'node:http'
@@ -424,6 +425,10 @@ http.createServer(async (q, s) => {
         default: throw bad('허용되지 않은 CROWN 총괄 동작',403)
       }
     }
+    if(seg[1]==='agent-reports'){
+      if(!isOwner||q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1'||seg.length!==2||q.method!=='GET')throw bad('권한 없음',403)
+      return send(collectAgentReports(rooms.values(),Number(u.searchParams.get('offset')||0),Number(u.searchParams.get('limit')||100)))
+    }
     if (seg[1] === 'pickle-slack') {
       if(!isOwner||q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1')throw bad('권한 없음',403)
       if(seg.length!==2)throw bad('없는 보고함 동작',404)
@@ -698,6 +703,15 @@ http.createServer(async (q, s) => {
     const act = seg[3]
     if (isOwner && q.method === 'POST' && (['tell','resume','reinvite'].includes(act) || (act === 'archive' && !body.on)) && r.people.some(p => p.machine === GEMINI_AGENT && (['invited','joined'].includes(p.state) || (act === 'reinvite' && p.id === body.pid)))) assertGeminiRoom(r.id)
     if (isPlugin && !p) { if (q.method === 'GET' && !act) return send(plugView(r)); if (!(q.method === 'POST' && act === 'add')) throw bad('권한 없음', 403) }   // 플러그인 열쇠: 읽기와 플러그인 참가자 더하기만
+    // Explicit unsolicited reports never consume an active turn or wake another agent.
+    if(act==='agent-report'){
+      if(!isOwner||q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1'||q.method!=='POST'||seg.length!==4)throw bad('권한 없음',403)
+      const who=r.people.find(p=>p.id===body.participantId)
+      if(!who||r.plugins||r.via==='plugin'||r.crownControllerId||r.crownWorkflowId||reportProvider(who)!==body.provider)throw bad('보고 대상 확인 필요',409)
+      const result=appendAgentReport(r,who,body,R.post)
+      if(!result.duplicate){save(r);bump(r)}
+      return send(result)
+    }
     // Separate endpoint: old servers cannot silently interpret this as an ordinary tell.
     if(act==='crown-group'){
       if(!isOwner||q.method!=='POST'||seg.length!==4)throw bad('권한 없음',403)

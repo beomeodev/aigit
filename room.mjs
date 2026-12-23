@@ -1,3 +1,4 @@
+import {appendAgentReport,explicitReport,reportProvider,digest} from './agent-reports.mjs'
 // 회의 차례 규칙(순수 상태). 한 번에 한 명만 말한다. 바퀴마다 진행자(에이전트)가 먼저 말하며 목표 도달을 판정하고,
 // 진행자가 도달을 선언하거나(reach) 한 바퀴 내내 모두 넘기면 진행자가 정리하고 끝난다. 옛 방(rounds가 있는 방)은 정한 바퀴에서 끝난다.
 import { randomBytes } from 'node:crypto'
@@ -216,6 +217,10 @@ export function chatSay(r, p, text) {
 export function chatPost(r, p, text, { wake = true } = {}) {   // 플러그인 참가자: 차례 없이 말하고, @로 부른 사람에게 차례를 준다. wake 'hops': 웹 손님 글은 @로 부른 사람만, 에이전트끼리와 같은 횟수 제한(HOPS) 안에서 깨운다(12-03 유건님: 닷츠가 카맥을 부르면 답하게)
   if (p.machine !== 'tool') throw new Error('차례를 받는 참가자는 say를 씁니다')
   if (p.state === 'left') throw new Error('대화방에서 나온 상태입니다')
+  const report=explicitReport(text),provider=reportProvider(p)
+  if(report&&provider&&r.people.length===1&&!r.archived&&r.status!=='done'&&!r.crownControllerId&&!r.crownWorkflowId&&r.via!=='plugin'){
+    appendAgentReport(r,p,{provider,eventKey:digest(provider+':'+r.id+':'+report.sourceId),text:report.text},post);return
+  }
   if (r.status === 'done') { r.status = 'talking'; r.endedAt = null }
   post(r, p.name, text, 'talk', p.id)
   if(latestGroup(r))return

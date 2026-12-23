@@ -1,3 +1,4 @@
+import {reportCapture} from './agent-reports.mjs'
 // CROWN Muse text reply bridge. Use an existing signed-in Aside tab; no personal
 // main chat, browser login automation, automatic approval or unsolicited alerts.
 import fs from 'node:fs'
@@ -45,11 +46,21 @@ export function musePageState(marker=''){
   const unique=[...new Set(matched.map(x=>x.text))];
   return {composer:inputs.length,draft:inputs.length===1&&!!String(inputs[0].value||'').trim(),busy:busy||matched.some(x=>x.busy),reply:unique.length===1?unique[0]:null,ambiguous:unique.length>1};
 }
+export function museReportRows(){
+ const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!e.closest('[aria-hidden="true"]')}
+ return [...document.querySelectorAll('[data-message-item][data-message-id]')].filter(e=>visible(e)&&['assistant','model','agent','muse','ai'].includes(e.getAttribute('data-message-role'))).map(e=>({id:e.getAttribute('data-message-id'),text:[...e.querySelectorAll('.hatch-chat-groupable-bubble')].filter(visible).map(b=>String(b.innerText||'').trim()).filter(Boolean).join('\n\n')||String(e.querySelector('[data-message-accessibility-surrogate]')?.textContent||'').replace(/^(어시스턴트|사용자) 메시지:\s*/,'').trim()}))
+}
 export class MuseBrowser{
   constructor(repl=new MuseRepl(ASIDE)){this.repl=repl}
   async snapshot(marker='',expected=''){
     const code=`if(${JSON.stringify(expected)}&&mp.url().replace(/\\/$/,'')!==${JSON.stringify(expected)})return null; return await mp.evaluate(m=> (${musePageState})(m),${JSON.stringify(marker)})`
     const s=await this.repl.run(code);if(!s)throw museError('thread');return s
+  }
+  async reportSnapshot(expected){
+    if(museThreadUrl(expected)!==expected||expected.endsWith('/new'))throw Error('report_thread_invalid')
+    const result=await this.repl.run(`if(mp.url().replace(/\\/$/,'')!==${JSON.stringify(expected)})return null;return await mp.evaluate(()=>{const state=(${musePageState})();return state.composer===1&&!state.busy&&!state.draft?(${museReportRows})():[]})`)
+    if(!Array.isArray(result))throw Error('report_thread_changed')
+    return result
   }
   async status({reconnect=false}={}){
     const check=async()=>{const s=await this.snapshot();if(s.composer!==1)throw museError('composer');if(s.draft)throw museError('draft');if(s.busy)throw museError('busy');return s}
@@ -125,10 +136,13 @@ async function run(){
   const browser=new MuseBrowser(),attempted=new Set(),seats=new Set()
   const collectQuota=browserQuotaCollector('muse',browser.repl.transport)
   const repairTabs=managedTabRepair('muse',browser.repl.transport)
+  const captures=new Map();let latestSeats=[],reportProblem=''
+  const captureFor=(room,url)=>{const key=room+':'+url;if(!captures.has(key))captures.set(key,reportCapture(HOME,'muse',key));return captures.get(key)}
+  async function scanReports(){try{const url=await browser.url(),matches=latestSeats.filter(s=>readThreads()[s.room]===url);if(matches.length!==1)return;const s=matches[0],result=await captureFor(s.room,url).scan(await browser.reportSnapshot(url),data=>api('POST','/api/rooms/'+s.room+'/agent-report',{body:{participantId:s.pid,...data}}));if(result.added)log('뮤즈 자동 보고',result.added+'건');reportProblem=''}catch(e){const code=/^report_[a-z_]+$/.test(e.message)?e.message:'report_unavailable';if(code!==reportProblem)log('뮤즈 자동 보고 대기',code);reportProblem=code}}
   let ready=false,problem='checking',busy=false,checking=null,checkedAt=null,chain=Promise.resolve()
   const clean=()=>{browser.close();try{if(fs.readFileSync(LOCK,'utf8')===String(process.pid))fs.unlinkSync(LOCK)}catch{}}
   process.on('exit',clean);for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{clean();process.exit(0)})
-  const check=()=>{if(busy||checking)return;checking=(async()=>{try{const repair=await repairTabs();if(repair.problem)throw museError(repair.problem);if(repair.enabled)browser.repl.targetId=repair.chat;await browser.status({reconnect:!repair.enabled});ready=true;problem='checking';if(!busy&&!repair.quotaUpdated&&!repair.quotaPending)await collectQuota()}catch(e){const next=normalizeMuseProblem(e?.problem);if(ready||next!==problem)log('뮤즈 화면 확인 실패',next);ready=false;problem=next}finally{checkedAt=Date.now();checking=null}})()}
+  const check=()=>{if(busy||checking)return;checking=(async()=>{try{const repair=await repairTabs();if(repair.problem)throw museError(repair.problem);if(repair.enabled)browser.repl.targetId=repair.chat;await browser.status({reconnect:!repair.enabled});ready=true;problem='checking';if(!busy&&!repair.quotaUpdated&&!repair.quotaPending)await collectQuota();if(!busy)await scanReports()}catch(e){const next=normalizeMuseProblem(e?.problem);if(ready||next!==problem)log('뮤즈 화면 확인 실패',next);ready=false;problem=next}finally{checkedAt=Date.now();checking=null}})()}
   const heartbeat=()=>api('POST','/api/muse',{body:{ready,problem,busy,checkedAt}})
   const timer=setInterval(check,12000);timer.unref();void check()
   function queue(fn){const job=chain.then(fn,fn);chain=job.catch(()=>{});return job}
@@ -142,7 +156,7 @@ async function run(){
         if(t.state!=='turn')continue
         const out=await queue(async()=>{
           busy=true
-          try{if(checking)await checking;if(!ready)throw museError(problem);return await handleMuseTurn(browser,t,s.room,{attempted,stillActive:async()=>{const h=await heartbeat();return h.seats?.some(x=>x.room===s.room&&x.pid===s.pid)}})}
+          try{if(checking)await checking;if(!ready)throw museError(problem);const old=readThreads()[s.room],capture=old?captureFor(s.room,old):null;const held=capture?.hold();const result=await handleMuseTurn(browser,t,s.room,{attempted,stillActive:async()=>{const h=await heartbeat();return h.seats?.some(x=>x.room===s.room&&x.pid===s.pid)}});if(held)capture?.release();return result}
           catch(e){const code=normalizeMuseProblem(e?.problem);log('뮤즈 요청 처리 실패',code);if(code.startsWith('aside')||['no_tab','multiple_tabs','tab_changed','wrong_page','composer','draft','busy'].includes(code)){ready=false;problem=code}return {bridgeOutcome:'failed',text:'(뮤즈: '+museError(code).message+')',req:'muse-'+hash(t.turnId||'')}}
           finally{busy=false}
         })
@@ -151,7 +165,7 @@ async function run(){
     }finally{seats.delete(s.pid)}
   }
   log('뮤즈 다리 시작 (텍스트/독립 REPL)')
-  try{for(;;){try{const h=await heartbeat();for(const s of h.seats||[])if(!seats.has(s.pid)){seats.add(s.pid);void seat(s).catch(()=>{log('뮤즈 자리 확인 실패')})}}catch{log('대화방 서버 연결 실패')}await sleep(3000)}}
+  try{for(;;){try{const h=await heartbeat();latestSeats=h.seats||[];for(const s of latestSeats)if(!seats.has(s.pid)){seats.add(s.pid);void seat(s).catch(()=>{log('뮤즈 자리 확인 실패')})}}catch{log('대화방 서버 연결 실패')}await sleep(3000)}}
   finally{clearInterval(timer);clean()}
 }
 async function status(){
