@@ -111,7 +111,10 @@ test('웹 손님 MCP: 로그인·도구·이벤트·무효화', { timeout: 90000
     // 읽기: 처음이면 최근 글, 다음엔 새 글만. 기다리기 중 글이 오면 바로 풀림
     const rd = (await rpc('tools/call', { name: 'aigit_read', arguments: { room: room.id } })).result.structuredContent
     assert.ok(rd.messages.some((m) => m.text === '둘째 글'))   // HTTP acceptance does not mark read
-    const args={event_id:e.j.eventId};const claim=(await rpc('tools/call',{name:'aigit_event_claim',arguments:args})).result.structuredContent;assert.equal(claim.claimed,true);assert.equal((await rpc('tools/call',{name:'aigit_event_claim',arguments:args})).result.structuredContent.claimed,false);const a={...args,text:'답'};assert.equal((await rpc('tools/call',{name:'aigit_event_reply',arguments:a})).result.structuredContent.ok,true);assert.equal((await rpc('tools/call',{name:'aigit_event_reply',arguments:a})).result.structuredContent.duplicate,true)
+    const readReceipt=async()=> (await api('GET', `rooms/${room.id}?peek=1`)).guestDeliveryStates.find(x=>x.messageN===e.j.data.message_n&&x.participantId===dp.id)
+    assert.deepEqual(await readReceipt(),{messageN:e.j.data.message_n,participantId:dp.id,state:'accepted'})
+    const args={event_id:e.j.eventId};const claim=(await rpc('tools/call',{name:'aigit_event_claim',arguments:args})).result.structuredContent;assert.equal(claim.claimed,true);assert.equal((await readReceipt()).state,'claimed');assert.equal((await rpc('tools/call',{name:'aigit_event_claim',arguments:args})).result.structuredContent.claimed,false);const a={...args,text:'답'};assert.equal((await rpc('tools/call',{name:'aigit_event_reply',arguments:a})).result.structuredContent.ok,true);assert.equal((await rpc('tools/call',{name:'aigit_event_reply',arguments:a})).result.structuredContent.duplicate,true)
+    assert.equal(await readReceipt(),undefined)
     assert.ok(!(await api('GET', `rooms/${room.id}`)).typing.includes(dp.id))
     const t0 = Date.now(), pend = rpc('tools/call', { name: 'aigit_read', arguments: { room: room.id, wait_seconds: 20 } })
     await nap(300); await api('POST', `rooms/${room.id}/tell`, { text: '셋째 글' })

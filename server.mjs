@@ -763,7 +763,7 @@ http.createServer(async (q, s) => {
       r.ownerReadNs=[...new Set([...(r.ownerReadNs||[]),...ns])].filter(n=>n>through)
       save(r);return send({ok:true,messageNs:ns,unread:unreadOf(r)})
     }
-    if (q.method === 'GET' && !act && isOwner) { if (u.searchParams.get('peek') !== '1' && r.readN !== r.messages.length) { r.readN = r.messages.length; delete r.ownerReadNs; save(r) } return send(view(r)) }   // 방 주인이 방을 열어 보고 있으면 다 읽음(목록 알림 숫자, 12-01)
+    if (q.method === 'GET' && !act && isOwner) { if (u.searchParams.get('peek') !== '1' && r.readN !== r.messages.length) { r.readN = r.messages.length; delete r.ownerReadNs; save(r) } return send({...view(r),guestDeliveryStates:WG?.deliveryStates?.(r)||[]}) }   // 방 주인이 방을 열어 보고 있으면 다 읽음(목록 알림 숫자, 12-01)
     if (q.method === 'POST' && isOwner && act === 'rename') { const t = String(body.title || '').trim().slice(0, 200); if (!t) throw bad('이름을 적어 주세요'); r.title = t; save(r); return send({ ok: true }) }
     if (q.method === 'POST' && isOwner && act === 'resume') {
       const live = (p) => [...waiters].some((w) => w.p === p) || Date.now() - (p.waitAt || 0) < 35000 // 지금 wait로 붙어 있는 사람

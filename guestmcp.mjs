@@ -385,6 +385,11 @@ export function guestMcp({ W, rooms, R, save, bump, pushOrca, HOME, isGuest, gue
     }
     return false
   }
-  return { handle, notify, fire, busyOf, _codes: codes }
+  // Owner-only observation, scoped to this room; no webhook URLs, credentials or event IDs.
+  function deliveryStates(r){
+    if(!R.isChat(r)||r.archived)return []
+    try{return Object.values(S.read().outbox).filter(e=>e.room===r.id&&e.state!=='completed'&&live(e)&&meIn(r,e.gid)).sort((a,b)=>b.n-a.n).slice(0,200).map(e=>({messageN:e.n,participantId:meIn(r,e.gid).id,state:e.state}))}catch{return []}
+  }
+  return { handle, notify, fire, busyOf, deliveryStates, _codes: codes }
 }
 
