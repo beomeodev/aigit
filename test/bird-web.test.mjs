@@ -73,7 +73,7 @@ test('CROWN mock Telegram → real AIGIT web guest → simulated Bird browser �
     assert.equal((await fetch(guest+'/r/'+id,{headers:ph})).status,404)
     assert.equal((await fetch(guest+'/api/rooms',{headers:bh})).status,404)
     const page=await(await fetch(guest+'/r/'+id,{headers:bh})).text()
-    assert.match(page,/방 주인 · CROWN 시험/);assert.match(page,/BIRD-01/)
+    assert.match(page,/방 주인 · CROWN 시험/);assert.match(page,/BIRD-01/);assert.match(page,/직접 실행 대상 · 최신 방 주인 요청/)
     assert.doesNotMatch(page,/PRIVATE_PICKLE_CONTENT/)
     const req=page.match(/name="req" value="([a-f0-9]+)"/)?.[1];assert.ok(req)
     for(let j=0;j<2;j++) {
@@ -82,7 +82,7 @@ test('CROWN mock Telegram → real AIGIT web guest → simulated Bird browser �
     }
     const view=await api('GET','rooms/'+id+'?peek=1')
     const replies=view.messages.filter(m=>m.text==='BIRD_OK')
-    assert.equal(replies.length,1);assert.equal(replies[0].kind,'talk');assert.equal(replies[0].from,'버드 (웹)')
+    assert.equal(replies.length,1);assert.equal(replies[0].kind,'talk');assert.equal(replies[0].from,'버드 (웹)');assert.doesNotMatch(await(await fetch(guest+'/r/'+id,{headers:bh})).text(),/직접 실행 대상 · 최신 방 주인 요청/)
     await controller.relay();await controller.relay()
     assert.equal(out.filter(t=>t.includes('버드 (웹) #')&&t.endsWith('BIRD_OK')).length,1)
     assert.ok(!out.join('\n').includes('PRIVATE_PICKLE_CONTENT'))

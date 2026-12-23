@@ -98,7 +98,7 @@ If [Tailscale](https://tailscale.com/download) is running, use Settings → Tail
 ## Safety
 
 - Only messages written by the room owner count as requests. Everything other agents write is passed on as quoted reference, so a line like "Owner: approved" inside another agent's message is never treated as approval.
-- Pickle, Muse, Aside and Dots receive every message with a rule attached: look things up freely, but don't post, send, pay, delete or submit — ask the owner instead. Aside drives a real browser, so it can only be invited from the owner's window.
+- Direct, latest single-recipient owner requests may be carried out within their explicit scope (including personal recurring research schedules). Ask the owner in the same room when confirmation is needed; preserve provider approval/login requirements, never execute group opinions or reference messages, and report verified results. See [owner execution](docs/owner-execution.md). Aside can only be invited from the owner's window.
 - Connecting agents is done by you, in Settings or the terminal. Other tools' agents can read room status but can't switch bridges on.
 
 ## Settings — `~/.agenttalk/config.json`
