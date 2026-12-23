@@ -181,7 +181,7 @@ const selfCodes = (list, r) => list.filter((p) => p.machine === 'tool' && p.mux 
 const FILETYPE = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', md: 'text/markdown; charset=utf-8', csv: 'text/csv; charset=utf-8', json: 'application/json', zip: 'application/zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', hwp: 'application/x-hwp', mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav' }
 const UPS = new Map(); setInterval(() => { for (const [k, u] of UPS) if (Date.now() - u.at > 10 * 60e3) UPS.delete(k) }, 60e3).unref()
 // 안 읽은 글 수: 방 주인이 마지막으로 그 방을 연 뒤 다른 참가자가 올린 글·카드. 안내·내 글은 세지 않는다
-const unreadOf = (r) => { if (r.readN == null) { r.readN = r.messages.length; return 0 } return r.messages.slice(r.readN).filter((m) => m.kind !== 'note' && m.kind !== 'owner').length }
+const unreadOf = (r) => { if (r.readN == null) { r.readN = r.messages.length; return 0 } return r.messages.slice(r.readN).filter((m) => m.kind !== 'note' && m.kind !== 'owner' && !(r.ownerReadNs||[]).includes(m.n)).length }
 // 피클 단추: 글 속 [이름](prompt:보낼 말) 목록(괄호 짝을 셈). 누른 단추는 그 글에 chosen으로 남는다
 function promptsOf(text) { const out = []; for (const line of String(text || '').split('\n')) { const t = line.trim(); if (!t.startsWith('[') || !/\]\((prompt|act):/.test(t)) continue; let i = 0; const one = []; let ok = true; while (i < t.length) { if (t[i] === ' ') { i++; continue } if (t[i] !== '[') { ok = false; break } const m = /\]\((prompt|act):/.exec(t.slice(i)); if (!m) { ok = false; break } const e = i + m.index, st = e + m[0].length; let k = st, d = 1; for (; k < t.length && d; k++) { if (t[k] === '(') d++; else if (t[k] === ')') d-- } if (d) { ok = false; break } one.push(t.slice(st, k - 1)); i = k } if (ok) out.push(...one) } return out }   // 피클 prompt: · 뮤즈 act:(뮤즈 화면 단추)
 // 프로그램(피클·뮤즈) 글의 원래 메시지 id와 그 안 단추 수(단추를 누를 때 피클 앱과 같은 context를 만들려고)
@@ -755,7 +755,15 @@ http.createServer(async (q, s) => {
       return send({ ok: true, requestId, roomId: r.id, participantId, messageN: m.n })
     }
     if (q.method === 'POST' && isOwner && act === 'plugins') { if(r.pickleSlack&&body.on)throw bad('피클 보고 전용 방은 플러그인에 열 수 없습니다.',403); r.plugins = !!body.on; save(r); return send({ ok: true }) }   // 방 주인이 이 방을 플러그인에 열거나 닫음
-    if (q.method === 'GET' && !act && isOwner) { if (u.searchParams.get('peek') !== '1' && r.readN !== r.messages.length) { r.readN = r.messages.length; save(r) } return send(view(r)) }   // 방 주인이 방을 열어 보고 있으면 다 읽음(목록 알림 숫자, 12-01)
+    if(act==='read-selected'){
+      if(!isOwner||q.method!=='POST'||seg.length!==4||q.headers.host!==`127.0.0.1:${PORT}`||q.socket.remoteAddress!=='127.0.0.1')throw bad('권한 없음',403)
+      const ns=body.messageNs
+      if(!Array.isArray(ns)||!ns.length||ns.length>100||ns.some(n=>!Number.isSafeInteger(n)||n<1||!r.messages.some(m=>m.n===n&&m.kind==='talk')))throw bad('잘못된 메시지',400)
+      const through=r.readN??0;r.readN=through
+      r.ownerReadNs=[...new Set([...(r.ownerReadNs||[]),...ns])].filter(n=>n>through)
+      save(r);return send({ok:true,messageNs:ns,unread:unreadOf(r)})
+    }
+    if (q.method === 'GET' && !act && isOwner) { if (u.searchParams.get('peek') !== '1' && r.readN !== r.messages.length) { r.readN = r.messages.length; delete r.ownerReadNs; save(r) } return send(view(r)) }   // 방 주인이 방을 열어 보고 있으면 다 읽음(목록 알림 숫자, 12-01)
     if (q.method === 'POST' && isOwner && act === 'rename') { const t = String(body.title || '').trim().slice(0, 200); if (!t) throw bad('이름을 적어 주세요'); r.title = t; save(r); return send({ ok: true }) }
     if (q.method === 'POST' && isOwner && act === 'resume') {
       const live = (p) => [...waiters].some((w) => w.p === p) || Date.now() - (p.waitAt || 0) < 35000 // 지금 wait로 붙어 있는 사람

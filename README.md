@@ -133,3 +133,7 @@ Bounded multi-agent collaboration: [workflow setup and rules](docs/crown-collabo
 CROWN connection diagnostics / 연결 진단: [docs/crown-connections.md](docs/crown-connections.md).
 
 - Pickle Slack report inbox: [official Slack connector and report intake](docs/pickle-slack.md) (personal fork; live installation pending).
+
+
+### Guest MCP reliable events
+`room.message` uses a durable outbox in `guest-mcp.json`. A webhook HTTP success is acceptance, not completion or read acknowledgement. Each source message has a stable event ID. The receiver must call `aigit_event_claim` and only process when `claimed:true`; use `aigit_event_reply` with the same ID and text on reply retry. Keep the CROWN_REPLY correlation line when provided. `aigit_event_status` exposes subscription and pending states without credentials. A failed/unaccepted event remains claimable. A claimed task is not automatically reassigned (external actions could have occurred). A room-scoped subscription only covers that room; omit room to subscribe to all invited rooms. Existing expired subscriptions retain the scan cursor; first-ever subscriptions start at current history, not retroactive execution. Web-only Bird access is unchanged.
