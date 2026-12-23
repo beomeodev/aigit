@@ -15,7 +15,7 @@ test('single owner request and subsequent same-room confirmation reach Muse/Gemi
       const prompt=build(t.msgs,'MARKER')
       assert.match(prompt,/"role":"room_owner_direct"/)
       assert.match(prompt,/같은 방 주인의 명확한 후속 승인/)
-      assert.match(prompt,/서비스 자체의 승인/)
+      assert.match(prompt,/서비스 자체의 승인/);assert.match(prompt,/CROWN_DELEGATION_V1/);assert.match(prompt,/추측이나 예정만으로 registered라고 쓰지 마세요/)
       assert.ok(prompt.endsWith('MARKER'))
     }
     assert.match(scopedPrompt(t,5000),/room_owner_direct/)
