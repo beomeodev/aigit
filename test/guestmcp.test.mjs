@@ -54,7 +54,7 @@ test('웹 손님 MCP: 로그인·도구·이벤트·무효화', { timeout: 90000
     assert.ok(init.result.capabilities.events); assert.ok(init.result.capabilities.tools)
     const names=(await rpc('tools/list')).result.tools.map(t=>t.name)
     assert.deepEqual(names.slice(0,4),['aigit_rooms','aigit_read','aigit_say','aigit_profile'])
-    assert.equal(names.length,21);assert.ok(names.includes('crown_management_cleanup_execute'))
+    assert.equal(names.length,24);assert.ok(names.includes('crown_management_cleanup_execute'))
     assert.equal((await rpc('tools/list',{},'invalid')).status,401)
     const request={name:'crown_management_list',arguments:{kind:'todo'}};
     assert.equal((await rpc('tools/call',request)).result.isError,true);
@@ -101,26 +101,26 @@ test('웹 손님 MCP: 로그인·도구·이벤트·무효화', { timeout: 90000
     await api('POST', `rooms/${room.id}/tell`, { text: '첫 글' }); await api('POST', `rooms/${room.id}/tell`, { text: '둘째 글' })
     for (let i = 0; i < 60 && !got.some((x) => x.j.name === 'room.message'); i++) await nap(100)
     await nap(500)
-    const evs = got.filter((x) => x.j.name === 'room.message'); assert.ok(evs.length >= 1 && evs.length <= 2)   // 방 주인 글은 바로 보내므로 두 글이 한 신호나 두 신호로 갈 수 있다
+    const evs = got.filter((x) => x.j.name === 'room.message'); assert.equal(evs.length,2)   // 방 주인 글은 바로 보내므로 두 글이 한 신호나 두 신호로 갈 수 있다
     // 신호를 보낸 뒤에는 「답하는 중」으로 보이고, 손님이 답하면 사라진다
     const dp = (await api('GET', `rooms/${room.id}`)).people.find((p) => p.harness === 'dots')
     assert.ok((await api('GET', `rooms/${room.id}`)).typing.includes(dp.id))
-    const e = evs.at(-1); assert.equal(e.j.data.room, room.id); assert.equal(e.j.data.text, '둘째 글'); assert.equal(e.j.data.owner, true); assert.match(e.j.data.recent, /첫 글[\s\S]*둘째 글/)
+    const e = evs.find(x=>x.j.data.text==='둘째 글'); assert.equal(e.j.data.room, room.id); assert.equal(e.j.data.text, '둘째 글'); assert.equal(e.j.data.owner, true); assert.match(e.j.data.recent, /첫 글[\s\S]*둘째 글/)
     assert.equal(e.h['webhook-id'], e.j.eventId); assert.equal(e.h['x-mcp-subscription-id'], sub.id)
     assert.equal(e.h['webhook-signature'], sign(SECRET, e.h['webhook-id'], e.h['webhook-timestamp'], e.d))
     // 읽기: 처음이면 최근 글, 다음엔 새 글만. 기다리기 중 글이 오면 바로 풀림
     const rd = (await rpc('tools/call', { name: 'aigit_read', arguments: { room: room.id } })).result.structuredContent
-    assert.ok(!rd.messages.some((m) => m.text === '둘째 글'))   // 알림에 최근 글을 넣었으니 읽은 것으로 둔다
-    await rpc('tools/call', { name: 'aigit_say', arguments: { room: room.id, text: '답' } })
+    assert.ok(rd.messages.some((m) => m.text === '둘째 글'))   // HTTP acceptance does not mark read
+    const args={event_id:e.j.eventId};const claim=(await rpc('tools/call',{name:'aigit_event_claim',arguments:args})).result.structuredContent;assert.equal(claim.claimed,true);assert.equal((await rpc('tools/call',{name:'aigit_event_claim',arguments:args})).result.structuredContent.claimed,false);const a={...args,text:'답'};assert.equal((await rpc('tools/call',{name:'aigit_event_reply',arguments:a})).result.structuredContent.ok,true);assert.equal((await rpc('tools/call',{name:'aigit_event_reply',arguments:a})).result.structuredContent.duplicate,true)
     assert.ok(!(await api('GET', `rooms/${room.id}`)).typing.includes(dp.id))
     const t0 = Date.now(), pend = rpc('tools/call', { name: 'aigit_read', arguments: { room: room.id, wait_seconds: 20 } })
     await nap(300); await api('POST', `rooms/${room.id}/tell`, { text: '셋째 글' })
     const rd2 = (await pend).result.structuredContent; assert.deepEqual(rd2.messages.map((m) => m.text), ['셋째 글']); assert.ok(Date.now() - t0 < 5000)
 
-    // 방 하나로 구독했어도, 방 주인이 초대한 다른 방에서 부르면 신호가 간다(12-03 블랙 크루 방)
+    // Explicit room scope; wildcard subscription covers other invited rooms.
     const room2 = await api('POST', 'rooms', { kind: 'chat', who: [{ machine: 'web', key: 'web:dots' }] })
     await nap(1000); const m0 = got.filter((x) => x.j.name === 'room.message').length
-    await api('POST', `rooms/${room2.id}/tell`, { text: '다른 방에서 부름' })
+    await api('POST', `rooms/${room2.id}/tell`, { text: '범위 밖' });await nap(500);assert.equal(got.filter(x=>x.j.name==='room.message').length,m0);await rpc('events/subscribe',{name:'room.message',arguments:{},delivery:{mode:'webhook',url:HOOK,secret:SECRET}});await api('POST', `rooms/${room2.id}/tell`, { text: '다른 방에서 부름' })
     for (let i = 0; i < 40 && got.filter((x) => x.j.name === 'room.message').length === m0; i++) await nap(100)
     const e2 = got.filter((x) => x.j.name === 'room.message').at(-1); assert.equal(e2.j.data.room, room2.id); assert.equal(e2.j.data.text, '다른 방에서 부름')
     // 방 주인이 다른 참가자만 @로 부르면 닷츠에게 신호를 보내지 않는다
@@ -142,3 +142,4 @@ test('웹 손님 MCP: 로그인·도구·이벤트·무효화', { timeout: 90000
     assert.equal((await rpc('ping', {}, tok2.access_token)).status, 401)
   } finally { sv.kill(); hook.close(); management.close(); await nap(200); fs.rmSync(H, { recursive: true, force: true }) }
 })
+
