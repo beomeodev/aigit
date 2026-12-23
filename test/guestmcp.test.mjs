@@ -54,7 +54,7 @@ test('웹 손님 MCP: 로그인·도구·이벤트·무효화', { timeout: 90000
     assert.ok(init.result.capabilities.events); assert.ok(init.result.capabilities.tools)
     const names=(await rpc('tools/list')).result.tools.map(t=>t.name)
     assert.deepEqual(names.slice(0,4),['aigit_rooms','aigit_read','aigit_say','aigit_profile'])
-    assert.equal(names.length,21);assert.ok(names.includes('crown_management_cleanup_execute'))
+    assert.equal(names.length,24);assert.ok(names.includes('crown_management_cleanup_execute'))
     assert.equal((await rpc('tools/list',{},'invalid')).status,401)
     const request={name:'crown_management_list',arguments:{kind:'todo'}};
     assert.equal((await rpc('tools/call',request)).result.isError,true);
