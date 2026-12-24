@@ -7,7 +7,7 @@ These are separate from verifying the remaining providers.
 ## Apply the personal fork update (Mac only, when all rooms are idle)
 
 ```zsh
-cd ~/aigit-gemini
+cd ~/projects/aigit-gemini
 git pull --ff-only
 AIGIT_PREFIX="$(node --input-type=module -e 'import {settings} from "./settings.mjs"; console.log(settings().servicePrefix || "com.aigit.")')"
 launchctl kickstart -k "gui/$(id -u)/${AIGIT_PREFIX}server"

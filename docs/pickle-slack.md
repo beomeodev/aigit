@@ -20,7 +20,7 @@
 5. Mac의 터미널에서 아래를 실행한다. 워크스페이스/채널/사용자 ID는 자기 계정 값으로 바꾼다. 기존 설치의 서버가 새 코드로 다시 시작되어 있어야 한다. 작업 진행 중인 방이 있으면 먼저 끝낸다.
 
 ```zsh
-cd ~/aigit-gemini && git pull --ff-only
+cd ~/projects/aigit-gemini && git pull --ff-only
 ```
 
 ```zsh

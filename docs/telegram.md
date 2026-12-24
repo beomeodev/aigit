@@ -8,7 +8,7 @@ This is an **owner-side, text-only MVP**. Telegram connects only to local AIGIT,
 2. On the AIGIT Mac, from the pinned fork checkout, verify `autoUpdate: false` in `~/.agenttalk/config.json`. Update the fork with `git pull --ff-only` only when no work is running. AIGIT upstream's automatic replacement mechanism is not a merge mechanism and may replace fork-specific code. Review future upstream changes before merging.
 3. Pair locally. These shell commands do not put the token in the command history, argv or environment:
    ```zsh
-   cd ~/aigit-gemini
+   cd ~/projects/aigit-gemini
    read -rs 'TG_TOKEN?Telegram bot token: '
    printf '\n'
    printf '%s' "$TG_TOKEN" | node telegram-bridge.mjs pair

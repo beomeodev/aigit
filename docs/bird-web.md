@@ -14,7 +14,7 @@ Sources:
 2. In the pinned checkout, with no active work, pull the personal fork (`git pull --ff-only`). Keep `autoUpdate: false` and the existing pinned `app` directory.
 3. Restart the existing installed AIGIT server to load the new preset:
    ```zsh
-   cd ~/aigit-gemini
+   cd ~/projects/aigit-gemini
    AIGIT_PREFIX="$(node --input-type=module -e 'import {settings} from "./settings.mjs"; console.log(settings().servicePrefix || "com.aigit.")')"
    launchctl kickstart -k "gui/$(id -u)/${AIGIT_PREFIX}server"
    node aigit.mjs open

@@ -7,11 +7,11 @@ The vendored openpickle client exposes GET /api/events and typed usage/credits o
  
 On the Mac after both branches are coordinated/merged, with no active native bridge:
  
-- `cd ~/aigit-gemini && launchctl list | grep -E 'pickle-bridge|pickle-slack-bridge'`
-- `cd ~/aigit-gemini && node pickle-bridge.mjs status`
-- If not authenticated, use existing normal passkey login `cd ~/aigit-gemini && node pickle-bridge.mjs login` (requires the user's interactive phone approval).
-- `cd ~/aigit-gemini && node pickle-bridge.mjs quota-check` (up to 30 seconds; numeric result only; missing event is not 0).
-- If an actual observation matches the app, run `cd ~/aigit-gemini && node pickle-bridge.mjs quota-run` as a long-running process. It listens without prompts; reconnects at most every 15 minutes when healthy, backs off after disconnects. A separate native chat bridge must not run concurrently. Existing Slack reporting is unaffected.
+- `cd ~/projects/aigit-gemini && launchctl list | grep -E 'pickle-bridge|pickle-slack-bridge'`
+- `cd ~/projects/aigit-gemini && node pickle-bridge.mjs status`
+- If not authenticated, use existing normal passkey login `cd ~/projects/aigit-gemini && node pickle-bridge.mjs login` (requires the user's interactive phone approval).
+- `cd ~/projects/aigit-gemini && node pickle-bridge.mjs quota-check` (up to 30 seconds; numeric result only; missing event is not 0).
+- If an actual observation matches the app, run `cd ~/projects/aigit-gemini && node pickle-bridge.mjs quota-run` as a long-running process. It listens without prompts; reconnects at most every 15 minutes when healthy, backs off after disconnects. A separate native chat bridge must not run concurrently. Existing Slack reporting is unaffected.
 - Confirm behavior when no event arrives, actual app activity changes the number, reset, restart and 30-minute expiry. If quota-only streams do not receive initial or changing usage events, use Android collector instead. Once proven, register quota-run as a user LaunchAgent (not installed by this branch).
  
 ## Android fallback / Bird
@@ -24,8 +24,8 @@ Mac verification commands (do not run on production until coordinated):
 - `command -v adb` — if missing, install Android SDK Platform Tools by normal means (e.g. `brew install --cask android-platform-tools` if approved).
 - Enable USB debugging on the intended Android device only, connect cable, confirm authorization on phone.
 - `adb devices -l` — select authorized USB serial; no network ADB. Do not send serial or full device logs to chat.
-- Manually open Bird Settings → Usage/Storage. Read current displayed usage once using `cd ~/aigit-gemini && node android-quota.mjs once bird USB_SERIAL`. Substitute the real serial locally. Expect a daily percent, exact source and reset timestamp; compare manually against the actual app. If unsupported UI, stop rather than inventing an observation.
-- Only on a dedicated unlocked device kept in the app: `cd ~/aigit-gemini && node android-quota.mjs run bird USB_SERIAL --dedicated`. Every 15 minutes it backs out of the recognized usage screen, re-enters only an unambiguous clickable usage-navigation item, and reads the newly opened page. If the live app exposes no safe matching navigation item, it stops collecting (leaves last value stale). Check actual live screen labels and refresh behavior before LaunchAgent installation. It does not restart/launch apps or intercept another foreground app.
+- Manually open Bird Settings → Usage/Storage. Read current displayed usage once using `cd ~/projects/aigit-gemini && node android-quota.mjs once bird USB_SERIAL`. Substitute the real serial locally. Expect a daily percent, exact source and reset timestamp; compare manually against the actual app. If unsupported UI, stop rather than inventing an observation.
+- Only on a dedicated unlocked device kept in the app: `cd ~/projects/aigit-gemini && node android-quota.mjs run bird USB_SERIAL --dedicated`. Every 15 minutes it backs out of the recognized usage screen, re-enters only an unambiguous clickable usage-navigation item, and reads the newly opened page. If the live app exposes no safe matching navigation item, it stops collecting (leaves last value stale). Check actual live screen labels and refresh behavior before LaunchAgent installation. It does not restart/launch apps or intercept another foreground app.
 - Same commands with `pickle` in place of `bird` if native events are unavailable; open “나의 피클” first. One collector per USB device; concurrent navigation is refused. If a prior process was forcibly killed, verify its PID is no longer active before removing its android-quota lock file. Do not disable lock/security or enable network debugging.
 - Personal phone used normally or kept locked will not provide continuous samples; use spare Android or wait for supported Bird web/API path. Revoke USB debugging authorization when not needed.
  

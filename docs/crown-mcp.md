@@ -7,7 +7,7 @@ The controller is a user-selected, trusted AI agent. It interprets natural-langu
 Pull the feature branch and restart the AIGIT server when idle, as in [CROWN Core](crown-core.md). Choose the actual controller agent before enabling its MCP configuration. The control capability is disabled by default.
 
 ```sh
-cd ~/aigit-gemini
+cd ~/projects/aigit-gemini
 node aigit.mjs crown controller enable plan
 node aigit.mjs crown controller status
 ```
@@ -27,7 +27,7 @@ Register **only in the selected controller's local MCP configuration**. Generic 
   "mcpServers": {
     "crown": {
       "command": "/opt/homebrew/bin/node",
-      "args": ["/Users/jang/aigit-gemini/crown-mcp.mjs"]
+      "args": ["/Users/jang/projects/aigit-gemini/crown-mcp.mjs"]
     }
   }
 }

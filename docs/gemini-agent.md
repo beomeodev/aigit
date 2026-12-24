@@ -9,8 +9,8 @@ This branch connects the **consumer Gemini personal Agent** at `https://gemini.g
 On a computer with Node.js 22.18+ and the Aside browser/CLI installed and signed in:
 
 ```sh
-git clone --branch feature/gemini-agent https://github.com/beomeodev/aigit.git ~/aigit-gemini
-cd ~/aigit-gemini
+git clone --branch feature/gemini-agent https://github.com/beomeodev/aigit.git ~/projects/aigit-gemini
+cd ~/projects/aigit-gemini
 node gemini-agent-bridge.mjs probe
 ```
 

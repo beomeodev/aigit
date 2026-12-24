@@ -7,7 +7,7 @@ CROWN = Coordinated Resource Orchestration & Workflow Network. AIGIT remains the
 After updating the feature branch, restart the AIGIT server when idle (same version string as upstream; no automatic restart on a git pull).
 
 ```sh
-cd ~/aigit-gemini
+cd ~/projects/aigit-gemini
 git pull --ff-only
 AIGIT_PREFIX="$(node --input-type=module -e 'import {settings} from "./settings.mjs"; console.log(settings().servicePrefix || "com.aigit.")')"
 launchctl kickstart -k "gui/$(id -u)/${AIGIT_PREFIX}server"
