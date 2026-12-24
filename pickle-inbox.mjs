@@ -49,6 +49,12 @@ export function inbox({dir=base,now=Date.now}={}){
  }
  function worker(action,b){
   const v=state();expire(v)
+  // check.sh is a read-only trigger. It reveals no job data and does not
+  // persist expiry, timestamps, claims, or other queue changes.
+  if(action==='peek'&&exact(b,[])){
+   const blocked=v.jobs.some(j=>j.state==='claimed'||j.state==='uncertain')
+   return {available:!blocked&&v.jobs.some(j=>j.state==='pending'),blocked}
+  }
   if(action==='claim'&&exact(b,[])){
    v.lastPoll=now()
    // No lease-based redelivery. Lost claim response or worker crash means

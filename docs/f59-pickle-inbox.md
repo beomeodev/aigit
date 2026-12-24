@@ -16,3 +16,30 @@ An independent durable inbox for the official Pickle scheduled shell. No OpenPic
 ## Verification
 
 Local tests cover durable restart, one claim, exact idempotent result, conflict, expiry, no requeue, pending cancellation, credential segregation and worker allowlist over real loopback HTTP. CROWN UI, management approval and live Pickle scheduler tests are not covered by this pilot.
+
+## F62 — Official scheduled-action check / named Vault secret
+
+The scheduled-action trigger is read-only: authenticated `POST /peek` with
+`{}` returns only `{available,blocked}`. Repeated checks do not persist queue
+state or expose task bodies, IDs, receipts, credentials or claim tokens.
+Expired jobs are ignored; a claimed or uncertain job blocks later work.
+
+Use the helper with `CROWN_PICKLE_INBOX_URL` set to the exact approved HTTPS
+origin and `CROWN_PICKLE_INBOX_TOKEN` entered via Pickle's private named-secret
+card. Do not write the secret into a script, config file or chat. If either
+environment variable is specified, both are required; no fallback. The
+original private file mode remains supported for existing pilots.
+
+- `python3 pickle-inbox-worker.py peek`: read-only authentication/availability
+  probe; prints only two booleans.
+- `check.sh`: run `python3 pickle-inbox-worker.py check`. Exit 0 means
+  claimable work, 1 means no work/blocked, 2 means failed check. No output
+  on valid checks, no queue mutation or claim.
+- Execution turn only: run `claim` exactly once, process only the returned
+  job, and submit the exact receipt and answer using `reply` via stdin.
+  No claim replay or external action replay. An uncertain claim blocks
+  later jobs until reconciled.
+- First verify that the named secret is available in the actual scheduled
+  check sandbox, then enqueue a single harmless echo and verify its receipt.
+  Keep Slack and existing schedules unchanged. This is still an opt-in
+  transport pilot, not CROWN chat routing.
