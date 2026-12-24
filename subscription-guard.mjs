@@ -13,7 +13,9 @@ export const codexSubscriptionConfig = () => [
   '-c','forced_login_method="chatgpt"',
   '-c','model_provider="openai"',
   '-c','chatgpt_base_url="https://chatgpt.com/backend-api/"',
-  '-c','openai_base_url="https://api.openai.com/v1"',
+  // Explicitly pin the built-in provider to the ChatGPT subscription route.
+  // The API URL override would take precedence over OAuth-based routing.
+  '-c','openai_base_url="https://chatgpt.com/backend-api/codex"',
 ]
 const native = bin => path.isAbsolute(bin)&&! /\.(?:cmd|bat)$/i.test(bin)
 // agy logs a known nonfatal keyring-to-file fallback to stderr, including in launchd.
