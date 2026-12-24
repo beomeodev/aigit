@@ -784,6 +784,7 @@ http.createServer(async (q, s) => {
       if(r.pickleSlack)throw bad('피클 보고 전용 방에는 다른 참가자를 추가할 수 없습니다.',403) // 이미 연 대화에 참가자 더하기(12-01). who = [{machine, key}], 새 대화 열기와 같은 확인
       if (!R.isChat(r)) throw bad('대화방에서만 더할 수 있습니다')
       const want = Array.isArray(body.who) ? body.who : []
+      if (want.some((w) => w.machine === INBOX_MACHINE)) throw bad('피클 Inbox는 지정 개인방만 사용합니다.',403)
       if (want.length < 1 || want.length > 10) throw bad('에이전트를 1~10명 골라 주세요')
       if (isPlugin && want.some((w) => w.machine !== 'tool')) throw bad('플러그인은 자기 자신만 더할 수 있습니다', 403)
       if (r.people.filter((p) => p.state !== 'left').length + want.length > 12) throw bad('한 방에는 12명까지입니다')
