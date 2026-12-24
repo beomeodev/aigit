@@ -259,7 +259,7 @@ export function chatTick(r, now = Date.now()) {
     if (p?.state === 'invited' && now - (r.handedAt || r.createdAt) > JOIN_MS) { p.state = 'absent'; p.error = '초대에 답이 없음'; post(r, '안내', `${p.name} 초대에 답이 없음`, 'note'); r.queue = r.queue.filter((x) => x !== id); changed = true }
   }
   for (const [id, at] of Object.entries(active(r))) {   // 답하는 중인 채로 TURN_MS가 지난 사람
-    if (now - at <= TURN_MS) continue
+    if (now - at <= (r.pickleInbox===true ? 35*60e3 : TURN_MS)) continue
     const p = person(r, id); delete active(r)[id]; r.queue = r.queue.filter((x) => x !== id)
     if (p) { p.strikes++; p.error = '차례에 답이 없음'; post(r, '안내', `${p.name} 답이 없어 건너뜀`, 'note') }
     changed = true

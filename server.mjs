@@ -28,6 +28,7 @@ import { available as availableTools } from './tool-bridge.mjs'
 import { authenticateController, readController } from './crown-controller-auth.mjs'
 import { collaborationEngine, controllerGrant, grantMatches } from './crown-collaboration.mjs'
 import { validateController } from './crown-controller-tools.mjs'
+import {inboxRoomBridge,ownerClient,inboxPrompt,INBOX_MACHINE} from './pickle-inbox-room.mjs'
 import { pickleSlackInbox } from './pickle-slack-inbox.mjs'
 import { NAME as PICKLE_SLACK_NAME } from './pickle-slack-common.mjs'
 const DIR = import.meta.dirname, HOME = process.env.AGENTTALK_HOME || path.join(os.homedir(), '.agenttalk'), PORT = Number(process.env.AGENTTALK_PORT || 48610), RPORT = PORT + 1
@@ -103,7 +104,7 @@ async function peerList() { // PC별로: 이 PC = Claude 세션 + 오르카 + �
   const [base, orca] = await Promise.all([peerCache.list ? Promise.resolve(peerCache.list) : refreshPeers(), orcaSessions()])
   if (Date.now() - peerCache.at > 12000) refreshPeers()
   const l = base.map((m) => ({ ...m, sessions: [...m.sessions] }))
-  l[0].sessions = [...orca, ...l[0].sessions, ...pickleMachine().sessions.map((x) => ({ ...x, key: 'pickle:' + x.name, mux: '피클', harness: 'pickle', machine: PICKLE })), ...museMachine().sessions.map((x) => ({ ...x, key: 'muse:' + x.name, mux: '뮤즈', harness: 'muse', machine: MUSE })), ...geminiAgentMachine().sessions, ...toolMachine().sessions.map((x) => ({ ...x, key: 'tool:' + x.tool, mux: '도구', harness: x.harness, machine: TOOL })), ...asideMachine().sessions.map((x) => ({ ...x, key: 'aside:' + x.sessionId, mux: '어사이드', harness: 'aside', machine: ASIDE })), ...dotsMachine().sessions.map((x) => ({ ...x, key: 'dots:' + x.name, mux: 'Dots', harness: 'dots', machine: DOTS })), ...webMachine().sessions.map((x) => ({ ...x, machine: WEB }))]
+  l[0].sessions = [...orca, ...l[0].sessions, ...pickleMachine().sessions.map((x) => ({ ...x, key: 'pickle:' + x.name, mux: '피클', harness: 'pickle', machine: PICKLE })), ...museMachine().sessions.map((x) => ({ ...x, key: 'muse:' + x.name, mux: '뮤즈', harness: 'muse', machine: MUSE })), ...geminiAgentMachine().sessions, ...pickleInbox.session(), ...toolMachine().sessions.map((x) => ({ ...x, key: 'tool:' + x.tool, mux: '도구', harness: x.harness, machine: TOOL })), ...asideMachine().sessions.map((x) => ({ ...x, key: 'aside:' + x.sessionId, mux: '어사이드', harness: 'aside', machine: ASIDE })), ...dotsMachine().sessions.map((x) => ({ ...x, key: 'dots:' + x.name, mux: 'Dots', harness: 'dots', machine: DOTS })), ...webMachine().sessions.map((x) => ({ ...x, machine: WEB }))]
   return l
 }
 const tunnels = new Map(), tried = new Map()
@@ -287,6 +288,7 @@ function crownDirectTarget(r) {
       r.plugins === true || r.via === 'plugin' || r.pickleSlack || r.crownControllerId || r.crownWorkflowId ||
       r.people.length !== 1 || r.turn || Object.keys(r.active || {}).length || r.queue?.length) return null
   const p = r.people[0]
+  if(r.pickleInbox===true)return pickleInbox.target(r)
   return ['toolrun','muse','gemini-agent'].includes(p.machine) && ['joined','invited'].includes(p.state) ? p.id : null
 }
 // Only native turn-taking bridges in an isolated group. Web/MCP guests are not awakened by CROWN groups.
@@ -317,7 +319,7 @@ setInterval(() => { try {
     const p = r.people.length === 1 ? r.people[0] : null
     const m = directTurn(r,p), pending = m && (r.active?.[p.id] || r.queue?.includes(p.id))
     if (R.isChat(r) ? R.chatTick(r) : R.tick(r)) {
-      if (pending && !r.active?.[p.id] && !r.queue?.includes(p.id) && p.error) m.crownDirectOutcome = {state:'failed', reason:'turn_expired'}
+      if (pending && !r.active?.[p.id] && !r.queue?.includes(p.id) && p.error) m.crownDirectOutcome = r.pickleInbox===true?{state:'uncertain'}:{state:'failed', reason:'turn_expired'}
       save(r); bump(r); pushOrca(r)
     }
   }
@@ -333,11 +335,13 @@ const bad = (m, c = 400) => Object.assign(new Error(m), { c })
 // CROWN keeps its own state and uses only existing, owner-authorized AIGIT room delivery.
 // A guest or plugin may answer its room, but cannot change routing/quota/task state.
 const pickleSlack=pickleSlackInbox({rooms,R,save,bump})
+const pickleInbox=inboxRoomBridge({rooms,R,save,bump,call:ownerClient(HOME),enabled:()=>fs.existsSync(path.join(HOME,'pickle-inbox','enable-room')),onReply:(r,p)=>recordBridgeOutcome(r,p,'verified')})
+setInterval(()=>pickleInbox.tick(),3000).unref()
 const crown = crownCore({file:path.join(HOME,'crown.json'),rooms,dispatch:{
   reserve(x, room, task) {
     if(room) {
       const r=rooms.get(room)
-      if(!r || !r.ready || !R.isChat(r) || r.archived || r.status==='done' || r.people.length!==1 || r.plugins===true || r.via==='plugin' || r.turn || Object.keys(r.active||{}).length || r.queue?.length) throw bad('독립된 유휴 소유자 대화방만 재사용할 수 있습니다.',409)
+      if(!r || r.pickleInbox || !r.ready || !R.isChat(r) || r.archived || r.status==='done' || r.people.length!==1 || r.plugins===true || r.via==='plugin' || r.turn || Object.keys(r.active||{}).length || r.queue?.length) throw bad('독립된 유휴 소유자 대화방만 재사용할 수 있습니다.',409)
       if(x.machine===GEMINI_AGENT) assertGeminiRoom(r.id)
       return {room:r,person:r.people[0],fresh:false}
     }
@@ -504,7 +508,7 @@ http.createServer(async (q, s) => {
         {id:'codex',...forTool('codex')},{id:'antigravity',...forTool('antigravity')},{id:'claude-code',...forTool('claude')},
         {id:'dots',...(now-dotsSeen<35000?{connection:'external',reason:'slack_signal',lastSignalAt:dotsSeen}:ext('dots'))},
         {id:'bird',...ext('bird')},
-        {id:'pickle',connection:pickle==='online'?'report_only':pickle==='offline'?'offline':'unknown',reason:'report_'+pickle,lastSignalAt:null}
+        {id:'pickle',connection:pickleInbox.status().ready?'ready':pickle==='online'?'report_only':pickle==='offline'?'offline':'unknown',reason:pickleInbox.status().ready?'inbox_ready':'report_'+pickle,lastSignalAt:pickleInbox.status().lastSignalAt}
       ].map(a=>({...a,outcome:outcomes[a.id]||null,subscription:usage.find(x=>x.id===a.id)?.subscription||null,quotaState:usage.find(x=>x.id===a.id)?.quota?.state||null}))
       return send({version:1,observedAt:now,agents,recovery:recoveryEvidence(recovery.snapshot())})
     }
@@ -516,7 +520,7 @@ http.createServer(async (q, s) => {
         gemini:{state:!liveGemini?'offline':geminiAgentReady?'ready':'unready',problem:geminiAgentProblem,room:gr.length===1?gr[0].id:null},
         tool:{online:toolOnline,antigravity:toolOnline&&toolList.some(t=>t.tool==='antigravity'&&t.harness==='antigravity')},
         muse:{state:now-museSeen<35000?(museReady===true?'ready':museReady===false?'unready':'online'):profiles().muse?'configured':'offline',problem:museProblem},
-        pickleSlack:pickleSlack.status(),
+        pickleSlack:pickleSlack.status(),pickleInbox:pickleInbox.status(),
         dots:{slack:now-dotsSeen<35000?'online':dotsCfg()?.channel?'configured':'unconfigured',web:!web.on?'disabled':WEBS.guests().some(g=>g.id==='dots')?'configured':'unconfigured'}
       })
     }
@@ -656,6 +660,7 @@ http.createServer(async (q, s) => {
         if (want.length < 1 || want.length > 10) throw bad('에이전트를 1~10명 골라 주세요')
         const all = (await peerList()).flatMap((m) => m.sessions), picked = []
         for (const w of want) {
+        if (w.machine === INBOX_MACHINE) throw bad('피클 Inbox는 지정 개인방만 사용합니다.',403)
         if (w.machine === WEB) { // 웹 연결 참가자: 방 주인 화면에서만. 차례를 막지 않는 참가자로 넣는다
           if (!isOwner) throw bad('웹 연결 참가자는 방 주인 화면에서만 초대할 수 있습니다', 403)
           const g = webGuest(w.key)
@@ -701,6 +706,7 @@ http.createServer(async (q, s) => {
     const r = rooms.get(seg[2]); if (!r) throw bad('없는 방', 404)
     const p = r.people.find((x) => same(tok, x.token)); if (!isOwner && !p && !(isPlugin && plugOK(r))) throw bad('권한 없음', 403)
     const act = seg[3]
+    if(r.pickleInbox===true&&q.method==='POST'&&['add','plugins','reinvite','resume','answer','kick','archive','delete','close','end'].includes(act))throw bad('피클 Inbox 개인방은 지정 전송 경로만 사용합니다.',403)
     if (isOwner && q.method === 'POST' && (['tell','resume','reinvite'].includes(act) || (act === 'archive' && !body.on)) && r.people.some(p => p.machine === GEMINI_AGENT && (['invited','joined'].includes(p.state) || (act === 'reinvite' && p.id === body.pid)))) assertGeminiRoom(r.id)
     if (isPlugin && !p) { if (q.method === 'GET' && !act) return send(plugView(r)); if (!(q.method === 'POST' && act === 'add')) throw bad('권한 없음', 403) }   // 플러그인 열쇠: 읽기와 플러그인 참가자 더하기만
     // Explicit unsolicited reports never consume an active turn or wake another agent.
@@ -748,6 +754,7 @@ http.createServer(async (q, s) => {
       }
       if (crownDirectTarget(r) !== participantId) throw bad('직접 지시 가능한 유휴 1:1 방이 아닙니다', 409)
       if (r.people[0].machine === GEMINI_AGENT) assertGeminiRoom(r.id)
+      if(r.pickleInbox===true)inboxPrompt(text)
       R.chatTell(r, text)
       const m = r.messages.at(-1)
       m.crownDirectId = requestId; m.crownDirectTarget = participantId; m.crownDirectOutcome = {state:'registered'}
@@ -777,6 +784,7 @@ http.createServer(async (q, s) => {
       if(r.pickleSlack)throw bad('피클 보고 전용 방에는 다른 참가자를 추가할 수 없습니다.',403) // 이미 연 대화에 참가자 더하기(12-01). who = [{machine, key}], 새 대화 열기와 같은 확인
       if (!R.isChat(r)) throw bad('대화방에서만 더할 수 있습니다')
       const want = Array.isArray(body.who) ? body.who : []
+      if (want.some((w) => w.machine === INBOX_MACHINE)) throw bad('피클 Inbox는 지정 개인방만 사용합니다.',403)
       if (want.length < 1 || want.length > 10) throw bad('에이전트를 1~10명 골라 주세요')
       if (isPlugin && want.some((w) => w.machine !== 'tool')) throw bad('플러그인은 자기 자신만 더할 수 있습니다', 403)
       if (r.people.filter((p) => p.state !== 'left').length + want.length > 12) throw bad('한 방에는 12명까지입니다')
@@ -803,7 +811,7 @@ http.createServer(async (q, s) => {
       rooms.delete(r.id); try { fs.unlinkSync(path.join(HOME, 'rooms', r.id + '.json')) } catch {}; office?.nudge()
       return send({ ok: true })
     }
-    if (q.method === 'POST' && isOwner && ['tell', 'close', 'end', 'begin', 'reinvite'].includes(act)) { if (act === 'tell') { if(r.pickleSlack)throw bad('피클 보고 전용 방입니다. 직접 요청은 pickle-slack-bridge.mjs request 명령을 사용하세요.',403); if (R.isChat(r)) {
+    if (q.method === 'POST' && isOwner && ['tell', 'close', 'end', 'begin', 'reinvite'].includes(act)) { if (act === 'tell') { if(r.pickleInbox===true)throw bad('피클 Inbox는 CROWN 직접 지시만 지원합니다.',403); if(r.pickleSlack)throw bad('피클 보고 전용 방입니다. 직접 요청은 pickle-slack-bridge.mjs request 명령을 사용하세요.',403); if (R.isChat(r)) {
         let text = body.text || '', ctx = null
         if (body.press && Number.isInteger(body.press.n) && Number.isInteger(body.press.i)) {   // 단추를 눌러 보냄: 그 글의 단추 말을 그대로, 피클 글이면 피클 앱과 같은 context를 붙임
           const m = r.messages.find((x) => x.n === body.press.n), ps = m ? promptsOf(m.text) : []
@@ -827,6 +835,7 @@ http.createServer(async (q, s) => {
       save(r); bump(r); return send({ ok: true })
     }
     if (!p) throw bad('권한 없음', 403)
+    if(p.machine===INBOX_MACHINE)throw bad('피클 Inbox 영수증만 답변으로 인정합니다.',403)
     if (p.machine === GEMINI_AGENT && !['wait','say','pass','leave'].includes(act)) throw bad('Gemini Agent 다리는 텍스트 차례만 처리합니다.',403)
     if (p.machine === GEMINI_AGENT && act !== 'leave' && !activeGeminiSeat(r,p)) { if (act === 'wait') return send({ state:'done' }); throw bad('Gemini Agent 연결이 해제되었습니다.',403) }
     if (q.method === 'POST' && p && p.machine === 'tool' && act === 'post') { R.chatPost(r, p, body.text || ''); save(r); bump(r); pushOrca(r); return send({ ok: true, n: r.messages.length }) } // 플러그인 참가자: 차례 없이 말함
