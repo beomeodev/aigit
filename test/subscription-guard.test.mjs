@@ -13,6 +13,8 @@ test('only explicit non-credential environment variables survive',()=>{
   assert.deepEqual(subscriptionEnv({PATH:'/bin',HOME:'/home/user',OPENAI_API_KEY:'secret',GEMINI_API_KEY:'secret',GOOGLE_API_KEY:'secret',OPENAI_BASE_URL:'https://elsewhere',ANTHROPIC_API_KEY:'secret',CUSTOM_KEY:'secret'}),{PATH:'/bin',HOME:'/home/user'})
   assert.ok(codexSubscriptionConfig().includes('forced_login_method="chatgpt"'))
   assert.ok(codexSubscriptionConfig().includes('model_provider="openai"'))
+  assert.ok(codexSubscriptionConfig().includes('openai_base_url="https://chatgpt.com/backend-api/codex"'))
+  assert.ok(!codexSubscriptionConfig().some(v=>v.includes('api.openai.com/v1')))
 })
 test('agy quota parser verifies all four observed rows; no fabricated unknowns',()=>{
   assert.deepEqual(antigravityWindows(quota).map(x=>x.remaining),[100,25,100,100])
@@ -55,7 +57,7 @@ test('Codex real subprocess probe rejects API account and exhausted quota', {ski
     [{type:'apiKey'},base(),false],
     [{type:'chatgpt',planType:'plus'},{...base(),ordinaryUsageAllowed:false},false]
   ]){
-    const {bin}=fake(t,`const a=process.argv.slice(2);if(!a.includes('forced_login_method="chatgpt"')||!a.includes('model_provider="openai"')||process.env.OPENAI_API_KEY)process.exit(4);if(a.includes('login')){console.log('Logged in using ChatGPT');process.exit(0)};require('node:readline').createInterface({input:process.stdin}).on('line',l=>{const m=JSON.parse(l);if(m.id===0)console.log(JSON.stringify({id:0,result:{}}));if(m.id===2)console.log(JSON.stringify({id:2,result:{account:${JSON.stringify(account)},requiresOpenaiAuth:true}}));if(m.id===1)console.log(JSON.stringify({id:1,result:${JSON.stringify(result)}}))})`)
+    const {bin}=fake(t,`const a=process.argv.slice(2);if(!a.includes('forced_login_method="chatgpt"')||!a.includes('model_provider="openai"')||!a.includes('openai_base_url="https://chatgpt.com/backend-api/codex"')||process.env.OPENAI_API_KEY)process.exit(4);if(a.includes('login')){console.log('Logged in using ChatGPT');process.exit(0)};require('node:readline').createInterface({input:process.stdin}).on('line',l=>{const m=JSON.parse(l);if(m.id===0)console.log(JSON.stringify({id:0,result:{}}));if(m.id===2)console.log(JSON.stringify({id:2,result:{account:${JSON.stringify(account)},requiresOpenaiAuth:true}}));if(m.id===1)console.log(JSON.stringify({id:1,result:${JSON.stringify(result)}}))})`)
     const p=verifySubscription('codex',bin)
     if(allowed)assert.ok((await p).length)
     else await assert.rejects(p)
