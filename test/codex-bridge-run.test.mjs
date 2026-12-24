@@ -12,6 +12,7 @@ test('Codex sends complete prompt via stdin, exact final file, no API credential
  let calls=0,output
  const r=await runCodexBridge('/fake',prompt,{verify:async()=>{},run:async(bin,args,opts)=>{
   calls++;assert.equal(args.at(-1),'-');assert.equal(opts.input,prompt);assert.ok(!args.includes(prompt));assert.equal(opts.env.OPENAI_API_KEY,undefined)
+  assert.ok(args.includes('openai_base_url="https://chatgpt.com/backend-api/codex"'));assert.ok(!args.some(v=>v.includes('api.openai.com/v1')))
   output=args[args.indexOf('-o')+1];fs.writeFileSync(output,'final answer')
   return {code:0,stderr:'secret progress'}
  }})
