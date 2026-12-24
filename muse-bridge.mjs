@@ -10,10 +10,11 @@ import {pathToFileURL} from 'node:url'
 import {ownerName,HOME} from './settings.mjs'
 import {MuseRepl,museError,museThreadUrl} from './muse-repl.mjs'
 import {browserQuotaCollector} from './browser-quota.mjs'
-import {managedTabRepair} from './aside-tabs.mjs'
+import {managedTabRepair,managedChatTarget} from './aside-tabs.mjs'
 import {normalizeMuseProblem} from './connection-health.mjs'
 const PORT=Number(process.env.AGENTTALK_PORT||48610)
-const ASIDE=process.env.ASIDE_BIN||path.join(os.homedir(),'.local/bin/aside')
+const localAside=path.join(os.homedir(),'.local/bin/aside')
+const ASIDE=process.env.ASIDE_BIN||(fs.existsSync(localAside)?localAside:'aside')
 const LOCK=path.join(HOME,'muse-bridge.pid'), LOG=path.join(HOME,'muse-bridge.log')
 const THREADS=path.join(HOME,'muse-threads.json'), MAX_OUT=5800
 const sleep=ms=>new Promise(r=>setTimeout(r,ms))
@@ -136,14 +137,14 @@ async function run(){
   fs.writeFileSync(LOCK,String(process.pid),{mode:0o600})
   const browser=new MuseBrowser(),attempted=new Set(),seats=new Set()
   const collectQuota=browserQuotaCollector('muse',browser.repl.transport)
-  const repairTabs=managedTabRepair('muse',browser.repl.transport)
+  const repairTabs=managedTabRepair('muse',browser.repl.transport,{chatOnlyOnQuotaFailure:true})
   const captures=new Map();let latestSeats=[],reportProblem=''
   const captureFor=(room,url)=>{const key=room+':'+url;if(!captures.has(key))captures.set(key,reportCapture(HOME,'muse',key));return captures.get(key)}
   async function scanReports(){try{const url=await browser.url(),matches=latestSeats.filter(s=>readThreads()[s.room]===url);if(matches.length!==1)return;const s=matches[0],result=await captureFor(s.room,url).scan(await browser.reportSnapshot(url),data=>api('POST','/api/rooms/'+s.room+'/agent-report',{body:{participantId:s.pid,...data}}));if(result.added)log('뮤즈 자동 보고',result.added+'건');reportProblem=''}catch(e){const code=/^report_[a-z_]+$/.test(e.message)?e.message:'report_unavailable';if(code!==reportProblem)log('뮤즈 자동 보고 대기',code);reportProblem=code}}
   let ready=false,problem='checking',busy=false,checking=null,checkedAt=null,chain=Promise.resolve()
   const clean=()=>{browser.close();try{if(fs.readFileSync(LOCK,'utf8')===String(process.pid))fs.unlinkSync(LOCK)}catch{}}
   process.on('exit',clean);for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{clean();process.exit(0)})
-  const check=()=>{if(busy||checking)return;checking=(async()=>{try{const repair=await repairTabs();if(repair.problem)throw museError(repair.problem);if(repair.enabled)browser.repl.targetId=repair.chat;await browser.status({reconnect:!repair.enabled});ready=true;problem='checking';if(!busy&&!repair.quotaUpdated&&!repair.quotaPending)await collectQuota();if(!busy)await scanReports()}catch(e){const next=normalizeMuseProblem(e?.problem);if(ready||next!==problem)log('뮤즈 화면 확인 실패',next);ready=false;problem=next}finally{checkedAt=Date.now();checking=null}})()}
+  const check=()=>{if(busy||checking)return;checking=(async()=>{try{const repair=await repairTabs();if(repair.problem)throw museError(repair.problem);if(repair.enabled)browser.repl.targetId=repair.chat;await browser.status({reconnect:!repair.enabled});ready=true;problem='checking';if(!busy&&!repair.quotaUpdated&&!repair.quotaPending)await collectQuota();if(!busy)await scanReports()}catch(e){const next=normalizeMuseProblem(e?.problem);if(ready||next!==problem)log('뮤즈 화면 확인 실패',next,e?.diagnosticPhase||'');ready=false;problem=next}finally{checkedAt=Date.now();checking=null}})()}
   const heartbeat=()=>api('POST','/api/muse',{body:{ready,problem,busy,checkedAt}})
   const timer=setInterval(check,12000);timer.unref();void check()
   function queue(fn){const job=chain.then(fn,fn);chain=job.catch(()=>{});return job}
@@ -158,7 +159,7 @@ async function run(){
         const out=await queue(async()=>{
           busy=true
           try{if(checking)await checking;if(!ready)throw museError(problem);const old=readThreads()[s.room],capture=old?captureFor(s.room,old):null;const held=capture?.hold();const result=await handleMuseTurn(browser,t,s.room,{attempted,stillActive:async()=>{const h=await heartbeat();return h.seats?.some(x=>x.room===s.room&&x.pid===s.pid)}});if(held)capture?.release();return result}
-          catch(e){const code=normalizeMuseProblem(e?.problem);log('뮤즈 요청 처리 실패',code);if(code.startsWith('aside')||['no_tab','multiple_tabs','tab_changed','wrong_page','composer','draft','busy'].includes(code)){ready=false;problem=code}return {bridgeOutcome:'failed',text:'(뮤즈: '+museError(code).message+')',req:'muse-'+hash(t.turnId||'')}}
+          catch(e){const code=normalizeMuseProblem(e?.problem);log('뮤즈 요청 처리 실패',code,e?.diagnosticPhase||'');if(code.startsWith('aside')||['no_tab','multiple_tabs','tab_changed','wrong_page','composer','draft','busy'].includes(code)){ready=false;problem=code}return {bridgeOutcome:'failed',text:'(뮤즈: '+museError(code).message+')',req:'muse-'+hash(t.turnId||'')}}
           finally{busy=false}
         })
         try{await api('POST',base+'/say',{token,body:{...out,bridgeOutcome:out.bridgeOutcome||'verified'}})}catch{log('뮤즈 결과 등록 실패; 자동 모델 재호출 없음');await sleep(1000)}
@@ -169,13 +170,30 @@ async function run(){
   try{for(;;){try{const h=await heartbeat();latestSeats=h.seats||[];for(const s of latestSeats)if(!seats.has(s.pid)){seats.add(s.pid);void seat(s).catch(()=>{log('뮤즈 자리 확인 실패')})}}catch{log('대화방 서버 연결 실패')}await sleep(3000)}}
   finally{clearInterval(timer);clean()}
 }
+export async function probeMuse(browser=new MuseBrowser(),{target=()=>managedChatTarget('muse')}={}){
+ const stages=[]
+ const step=async(name,fn)=>{
+  const start=Date.now()
+  try{const result=await fn();stages.push({stage:name,ok:true,elapsedMs:Date.now()-start});return result}
+  catch(e){stages.push({stage:name,ok:false,problem:normalizeMuseProblem(e?.problem),phase:['process_exit','script_response'].includes(e?.diagnosticPhase)?e.diagnosticPhase:null,elapsedMs:Date.now()-start});throw e}
+ }
+ try{
+  await step('repl',async()=>{if(await browser.repl.transport.run('return true')!==true)throw museError('aside')})
+  await step('inventory',async()=>{const n=await browser.repl.transport.run("return (await listBrowserTabs()).filter(t=>{try{return new URL(t.url).origin==='https://muse.ai'}catch{return false}}).length");if(!Number.isSafeInteger(n)||n<0)throw museError('aside');if(n===0)throw museError('no_tab')})
+  await step('chat',async()=>{try{browser.repl.targetId=target()}catch{throw museError('tab_changed')}await browser.status()})
+  return {ready:true,stages}
+ }catch{return {ready:false,stages}}
+ finally{browser.close()}
+}
+async function probe(){const r=await probeMuse();console.log(JSON.stringify(r));if(!r.ready)process.exitCode=1}
 async function status(){
   try{await api('GET','/api/hello');console.log('대화방 서버: 연결됨')}catch{console.log('대화방 서버: 연결 확인 필요')}
   const browser=new MuseBrowser()
-  try{await browser.status();console.log('muse.ai: 화면 준비됨 (실제 답변 검증 별도)')}catch(e){console.log('muse.ai:',museError(e?.problem).message);process.exitCode=1}finally{browser.close()}
+  try{browser.repl.targetId=managedChatTarget('muse');await browser.status();console.log('muse.ai: 화면 준비됨 (실제 답변 검증 별도)')}catch(e){console.log('muse.ai:',museError(e?.problem).message);process.exitCode=1}finally{browser.close()}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){
-  const go={run,status,probe:status}[process.argv[2]]
+  const go={run,status,probe}[process.argv[2]]
   if(!go){console.log('사용법: node muse-bridge.mjs run | status | probe');process.exitCode=1}
   else go().catch(()=>{log('뮤즈 다리 멈춤; 로컬 상태를 확인하세요');process.exitCode=1})
 }
+

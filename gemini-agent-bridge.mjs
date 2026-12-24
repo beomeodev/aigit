@@ -87,7 +87,14 @@ export class AsideRepl {
       const c = spawn(this.bin, asideReplArgs(), { stdio: ['pipe', 'pipe', 'pipe'] }); this.child = c
       let stdout = '', stderr = '', done = false
       const finish = (error, value) => { if (done) return; done = true; clearTimeout(timer); if (this.child === c) this.child = null; error ? reject(error) : resolve(value) }
-      const timer = setTimeout(() => { finish(err('Aside REPL 응답 시간이 초과되었습니다.','aside_timeout')); c.kill() }, timeout)
+      const timer = setTimeout(() => {
+        // Do not infer successful browser actions from partial output or retry them.
+        const markerSeen = stdout.split(/\r?\n/).some(line => line.includes('@@'+id+':') || line.includes('@@'+id+'!'))
+        const problem=classifyAside(stderr+' '+stdout)
+        const failure=err('Aside REPL 응답 시간이 초과되었습니다.',problem==='aside'?'aside_timeout':problem)
+        failure.diagnosticPhase=markerSeen?'process_exit':'script_response'
+        c.kill(); finish(failure)
+      }, timeout)
       c.stdout.on('data', chunk => { stdout += chunk.toString(); if (stdout.length > 1000000) { finish(err('Aside 응답이 너무 큽니다.')); c.kill() } })
       c.stderr.on('data', chunk => { stderr=(stderr+chunk.toString()).slice(-12000) }) // never log raw stderr
       c.on('error', () => finish(err('Aside CLI 실행 파일을 열 수 없습니다.','aside')))
@@ -263,3 +270,4 @@ async function main() {
   throw err('사용법: node gemini-agent-bridge.mjs configure <Agent URL> | probe [test-marker] | status | run')
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) main().catch(e=>{console.error(safeError(e));process.exitCode=1})
+

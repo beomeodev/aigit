@@ -9,7 +9,8 @@ import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { HOME, ownerName } from './settings.mjs'
 import { runAntigravity } from './antigravity-headless.mjs'
-import { subscriptionEnv, codexSubscriptionConfig, verifySubscription } from './subscription-guard.mjs'
+import { verifySubscription, subscriptionFailureReason } from './subscription-guard.mjs'
+import { runCodexBridge } from './codex-bridge-run.mjs'
 
 const PORT = Number(process.env.AGENTTALK_PORT || 48610)
 const LOCK = path.join(HOME, 'tool-bridge.pid'), LOG = path.join(HOME, 'tool-bridge.log')
@@ -42,14 +43,7 @@ const run1 = (bin, args, { input, ms = CALL_MS, cwd, env } = {}) => new Promise(
 })
 const TOOLS = {
   claude: { label: 'Claude Code', bin: 'claude', harness: 'claude', run: async (bin, prompt) => { const r = await run1(bin, ['-p', prompt]); return r.timeout ? { error: '시간 초과' } : { text: (r.out || '').trim() } } },
-  codex: { label: 'Codex', bin: 'codex', harness: 'codex', run: async (bin, prompt) => {
-    const env=subscriptionEnv()
-    try { await verifySubscription('codex',bin,env) } catch(e) { return {error:e.message} }
-    const f=path.join(os.tmpdir(),'codex-'+crypto.randomUUID()+'.txt')
-    const r=await run1(bin,[...codexSubscriptionConfig(),'exec','--skip-git-repo-check','-o',f,prompt],{env})
-    let text='';try{text=fs.readFileSync(f,'utf8').trim()}catch{}finally{try{fs.unlinkSync(f)}catch{}}
-    return r.timeout?{error:'시간 초과'}:r.code!==0?{error:'Codex 실행 실패 (자동 재실행하지 않음)'}:{text:text||(r.out||'').trim()}
-  } },
+  codex: { label: 'Codex', bin: 'codex', harness: 'codex', run: runCodexBridge },
   antigravity: { label: 'Antigravity', bin: 'agy', harness: 'antigravity', run: runAntigravity },
   gemini: { label: 'Gemini CLI', bin: 'gemini', harness: 'gemini', run: async (bin, prompt) => { const r = await run1(bin, ['-p', prompt]); return r.timeout ? { error: '시간 초과' } : { text: (r.out || '').trim() } } },
 }
@@ -82,7 +76,11 @@ async function seat(s) {
     if (x.state === 'done') { log('방 끝', s.room); break }
     if (x.state !== 'turn') continue
     const bin = available().find(a => a.tool === tid)?.bin; if (!def || !bin) { await post('pass'); continue }
-    const job = one(tid, () => def.run(bin, natural(x)))
+    const job = one(tid, async () => {
+      const r=await def.run(bin,natural(x))
+      if(tid==='codex'&&r.diagnostic)log('Codex 진단',r.diagnostic.stage,r.diagnostic.reason)
+      return r
+    })
     const t = await Promise.race([job.then((r) => ({ r }), (e) => ({ e })), sleep(REPLY_MS).then(() => null)])
     if (!t) {   // 아직 도는 중: 차례 넘기고 끝나면 따로 올림
       await post('say', `(${s.name}가 아직 생각 중입니다. 끝나면 답을 올리겠습니다)`)
@@ -121,7 +119,13 @@ if (process.argv[1] && process.argv[1].endsWith('tool-bridge.mjs')) {
     if(!bin||!['codex','antigravity'].includes(provider)){console.error('지원되는 CLI를 찾지 못했습니다.');process.exitCode=1}
     else verifySubscription(provider,bin).then(w=>console.log(JSON.stringify({provider,verified:true,windows:w},null,2)),e=>{console.error(e.message);process.exitCode=1})
   }
+  else if (cmd === 'diagnose') {
+    const bin=available().find(a=>a.tool==='codex')?.bin
+    if(!bin){console.log(JSON.stringify({provider:'codex',ready:false,reason:'cli_missing'}));process.exitCode=1}
+    else verifySubscription('codex',bin).then(()=>console.log(JSON.stringify({provider:'codex',ready:true,stage:'subscription',modelTurn:false})),e=>{console.log(JSON.stringify({provider:'codex',ready:false,stage:'subscription',reason:subscriptionFailureReason(e),modelTurn:false}));process.exitCode=1})
+  }
   else if (cmd === 'status') console.log('돌릴 수 있는 도구:', available().map((a) => a.name).join(', ') || '없음')
-  else console.log('사용법: node tool-bridge.mjs run | status')
+  else console.log('사용법: node tool-bridge.mjs run | status | diagnose')
 }
 export { available }
+

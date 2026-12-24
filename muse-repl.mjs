@@ -18,7 +18,7 @@ export class MuseRepl {
       const attach=`const pinned=${pinned}; const excluded=${excluded}; const valid=raw=>{try{const u=new URL(raw);return u.origin==='https://muse.ai'&&!u.username&&!u.password}catch{return false}}; const tabs=(await listBrowserTabs()).filter(t=>typeof t.targetId==='string'&&t.targetId!==excluded&&valid(t.url)); const picks=pinned?tabs.filter(t=>t.targetId===pinned):tabs; if(picks.length!==1)return {problem:pinned?'tab_changed':tabs.length?'multiple_tabs':'no_tab'}; const chosen=picks[0]; const mp=await attachBrowserTab(chosen.targetId); if(!valid(mp.url()))return {problem:'wrong_page'};`
       let res
       try{res=await this.transport.run(attach+` const value=await(async()=>{ ${body} })(); return {targetId:chosen.targetId,value}`,timeout)}
-      catch(e){throw museError(typeof e?.problem==='string'&&e.problem.startsWith('aside')?e.problem:'aside')}
+      catch(e){const failure=museError(typeof e?.problem==='string'&&e.problem.startsWith('aside')?e.problem:'aside');if(['process_exit','script_response'].includes(e?.diagnosticPhase))failure.diagnosticPhase=e.diagnosticPhase;throw failure}
       if(res?.problem)throw museError(res.problem)
       if(typeof res?.targetId!=='string'||(this.targetId&&res.targetId!==this.targetId)||!Object.hasOwn(res,'value'))throw museError('tab_changed')
       this.targetId=res.targetId
@@ -29,3 +29,4 @@ export class MuseRepl {
   }
   close(){this.transport.close()}
 }
+

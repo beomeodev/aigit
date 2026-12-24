@@ -60,3 +60,19 @@ test('tagged Gemini chat wins over duplicate exact route without closing any tab
  const f=fixture(t,'gemini-agent');await f.setup();f.set([{targetId:'a',url:f.chatURL},{targetId:'b',url:f.chatURL}]);f.tags.set('a',f.tags.get('chat'))
  const r=await f.repair();assert.equal(r.chat,'a');assert.equal(r.quotaUpdated,true);assert.deepEqual(f.opens,[f.quotaURL])
 })
+
+
+test('Muse quota failure must not block a verified, separately pinned chat; cached chat failure stays failed',async t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'managed-quota-fail-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}))
+ const file=path.join(home,'aside-managed-muse.json')
+ fs.writeFileSync(file,JSON.stringify({version:1,account:'u0',chat:'chat',quota:'quota',opens:[]}))
+ let now=100000,tabs=[{targetId:'chat',url:'https://muse.ai/thread/abc'},{targetId:'quota',url:'https://muse.ai/other'}]
+ const repl={run:async()=>tabs}
+ const r=managedTabRepair('muse',repl,{home,supported:true,now:()=>now,chatOnlyOnQuotaFailure:true})
+ let result=await r()
+ assert.equal(result.chat,'chat');assert.equal(result.quotaProblem,'tab_changed');assert.equal(result.quotaPending,true);assert.equal(result.problem,undefined)
+ assert.equal((await r()).quotaProblem,'tab_changed')
+ now+=61000;tabs=[{targetId:'chat',url:'https://muse.ai/other'}]
+ assert.equal((await r()).problem,'tab_changed')
+ assert.equal((await r()).problem,'tab_changed')
+})

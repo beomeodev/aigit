@@ -31,6 +31,11 @@ function write(home,id,s){
  fs.mkdirSync(home,{recursive:true,mode:0o700})
  const f=file(home,id);fs.writeFileSync(f+'.tmp',JSON.stringify(s),{mode:0o600});fs.renameSync(f+'.tmp',f)
 }
+// Read-only diagnostic: use the saved chat binding, without opening or tagging tabs.
+export function managedChatTarget(id,home=HOME){
+ if(!IDS.includes(id))throw Error('managed_config')
+ return read(home,id)?.chat??null
+}
 export function managedAsideEnabled(home=HOME){
  if(!allowed())return false
  try{return IDS.every(id=>!!read(home,id))}catch{return false}
@@ -69,23 +74,30 @@ export async function cleanMuseRoot(repl,target){
 }
 // Role identity is durable. Unknown Muse tabs at the same URL must never be guessed.
 // Known tabs that navigated unexpectedly are not repurposed.
-export function managedTabRepair(id,repl,{home=HOME,now=Date.now,supported=allowed(),open=url=>execFileSync('/usr/bin/open',['-a','Aside',url],{timeout:8000,stdio:'ignore'}),delay=sleep,bind=refreshQuotaBinding,isCleanMuse=cleanMuseRoot}={}){
- let last=-Infinity,inflight=false,lastProblem=null;const taggedOnce=new Set()
+export function managedTabRepair(id,repl,{home=HOME,now=Date.now,supported=allowed(),open=url=>execFileSync('/usr/bin/open',['-a','Aside',url],{timeout:8000,stdio:'ignore'}),delay=sleep,bind=refreshQuotaBinding,isCleanMuse=cleanMuseRoot,chatOnlyOnQuotaFailure=false}={}){
+ let last=-Infinity,inflight=false,lastResult=null;const taggedOnce=new Set()
  return async({force=false}={})=>{
   if(!supported)return {enabled:false}
   let s
   try{s=read(home,id)}catch{return {enabled:true,problem:'tab_changed'}}
   if(!s)return {enabled:false}
-  if(inflight||(!force&&now()-last<60000))return {enabled:true,chat:s.chat,skipped:true,quotaPending:quotaBinding(id,home)?.targetId!==s.quota,...(lastProblem==='multiple_tabs'?{problem:lastProblem}:{})}
-  last=now();inflight=true;lastProblem=null
+  if(inflight||(!force&&now()-last<60000))return lastResult?{...lastResult,quotaUpdated:false,skipped:true}:{enabled:true,problem:'checking'}
+  let role='chat',chatVerified=false
+  const fail=problem=>{
+   return lastResult=chatOnlyOnQuotaFailure&&role==='quota'&&chatVerified
+    ?{enabled:true,chat:s.chat,quotaPending:true,quotaProblem:problem}
+    :{enabled:true,problem}
+  }
+  last=now();inflight=true;lastResult=null
   try{
    let tabs=await list(repl,id)
    const mark=async(role,t)=>{try{if(s.tag&&!taggedOnce.has(t.targetId)&&await tagTab(repl,id,t.targetId,s.tag,role,t.url))taggedOnce.add(t.targetId)}catch{}}
    const initial=ts=>ts.filter(t=>t.targetId!==s.chat&&t.targetId!==s.quota)
    const checker=role=>role==='chat'?u=>validChat(id,u,home):u=>validQuota(id,u)
-   for(const role of ['chat','quota']){
+   for(const nextRole of ['chat','quota']){
+    role=nextRole;if(role==='quota')chatVerified=true
     const check=checker(role),known=tabs.find(t=>t.targetId===s[role]),other=role==='chat'?'quota':'chat'
-    if(known){if(!check(known.url))return {enabled:true,problem:'tab_changed'};await mark(role,known);continue}
+    if(known){if(!check(known.url))return fail('tab_changed');await mark(role,known);continue}
     const unknown=initial(tabs),candidates=unknown.filter(t=>check(t.url))
     // Gemini roles have distinct paths. Muse root chat/settings do not.
     if(id==='gemini-agent'&&candidates.length){
@@ -101,24 +113,24 @@ export function managedTabRepair(id,repl,{home=HOME,now=Date.now,supported=allow
      if(role==='chat'&&tabs.length===1&&candidates.length===1&&tagged.length===0&&otherTagged.length===0&&candidates[0].url==='https://muse.ai/'&&await isCleanMuse(repl,candidates[0].targetId)){
       s={...s,chat:candidates[0].targetId};write(home,id,s);await mark(role,candidates[0]);continue
      }
-     if(tagged.length>1||otherTagged.length!==unknown.length||otherTagged.length!==1){lastProblem='multiple_tabs';return {enabled:true,problem:lastProblem}}
+     if(tagged.length>1||otherTagged.length!==unknown.length||otherTagged.length!==1){return fail('multiple_tabs')}
     }
-    if(id==='gemini-agent'&&candidates.length>1){lastProblem='multiple_tabs';return {enabled:true,problem:lastProblem}}
+    if(id==='gemini-agent'&&candidates.length>1){return fail('multiple_tabs')}
     const at=now(),opens=s.opens.filter(t=>at-t<3600000)
-    if(opens.length>=4||opens.some(t=>at-t<0))return {enabled:true,problem:'no_tab'}
+    if(opens.length>=4||opens.some(t=>at-t<0))return fail('no_tab')
     // Persist before the OS action, so failed launches cannot produce an unlimited tab storm.
     s={...s,opens:[...opens,at]};write(home,id,s)
     const before=new Set(tabs.map(t=>t.targetId)),url=role==='chat'?chatURL(id,home):quotaURL(id)
-    if(!url)return {enabled:true,problem:'tab_changed'}
+    if(!url)return fail('tab_changed')
     open(url)
     let found
     for(let i=0;i<8;i++){
      await delay(1000);tabs=await list(repl,id)
      const added=tabs.filter(t=>!before.has(t.targetId))
-     if(added.length>1){lastProblem='multiple_tabs';return {enabled:true,problem:lastProblem}}
+     if(added.length>1){return fail('multiple_tabs')}
      if(added.length===1&&check(added[0].url)&&added[0].targetId!==s[other]){found=added[0];break}
     }
-    if(!found)return {enabled:true,problem:'no_tab'}
+    if(!found)return fail('no_tab')
     s={...s,[role]:found.targetId};write(home,id,s)
     await mark(role,found)
    }
@@ -127,8 +139,8 @@ export function managedTabRepair(id,repl,{home=HOME,now=Date.now,supported=allow
    if(existing?.targetId!==s.quota||existing.route!==quotaURL(id)){
     quotaUpdated=await bind(id,{targetId:s.quota,route:quotaURL(id)},repl,{home,now})
    }
-   return {enabled:true,chat:s.chat,quotaUpdated,quotaPending:!quotaUpdated&&quotaBinding(id,home)?.targetId!==s.quota}
-  }catch(e){return {enabled:true,problem:e?.problem||'tab_changed'}}finally{inflight=false}
+   return lastResult={enabled:true,chat:s.chat,quotaUpdated,quotaPending:!quotaUpdated&&quotaBinding(id,home)?.targetId!==s.quota}
+  }catch(e){return fail(e?.problem||'tab_changed')}finally{inflight=false}
  }
 }
 async function main(){
@@ -142,3 +154,4 @@ async function main(){
  }finally{repl.close()}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href)main().catch(()=>{console.error('Managed tab setup failed; verify the four explicit tabs and local u0 profile.');process.exitCode=1})
+
