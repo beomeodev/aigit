@@ -11,7 +11,7 @@ test('management discovery is stable; calls are opt-in, per OAuth client and gue
  const calls=[],bridge=createManagementBridge({home,fetcher:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>({ok:true})};}});
  const file=join(home,'management-access.json'),save=role=>writeFileSync(file,JSON.stringify({version:1,grants:role?[{identity,id,role,token}]:[]}),{mode:0o600});
  try{
-  const catalog=bridge.tools(me);assert.equal(catalog.length,17);const ops=catalog.find(t=>t.name==='crown_management_operation_plan').inputSchema.properties.operation.enum;for(const op of ['assistant_request','assistant_cancel','assistant_read','assistant_reflect','assistant_cleanup'])assert(ops.includes(op));assert.deepEqual(bridge.tools(null),[]);
+  const catalog=bridge.tools(me);assert.equal(catalog.length,17);const ops=catalog.find(t=>t.name==='crown_management_operation_plan').inputSchema.properties.operation.enum;for(const op of ['assistant_test_batch','assistant_request','assistant_cancel','assistant_read','assistant_reflect','assistant_cleanup'])assert(ops.includes(op));assert.deepEqual(bridge.tools(null),[]);
   assert(catalog.every(t=>t.description.includes('권한 필요')));
   await assert.rejects(bridge.call(me,'crown_management_list',{}),/management_denied/);
   save('read');assert.deepEqual(bridge.tools(me),catalog);
