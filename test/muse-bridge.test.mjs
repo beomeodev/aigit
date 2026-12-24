@@ -62,3 +62,15 @@ test('Muse turn binds room, waits for stable correlated reply, forbids replay, c
     assert.throws(()=>musePrompt([{from:'owner',text:'x'.repeat(4501)}],'marker'),/너무 깁니다/)
   }finally{fs.rmSync(home,{recursive:true,force:true})}
 })
+
+
+test('Muse stage probe distinguishes REPL, inventory and chat without sending or showing private metadata',async()=>{
+ const {probeMuse}=await import('../muse-bridge.mjs')
+ let calls=0,closed=0,checked=0
+ const browser={repl:{transport:{run:async()=>++calls===1?true:2}},status:async()=>{checked++;assert.equal(browser.repl.targetId,'private-tab-id')},close(){closed++}}
+ const r=await probeMuse(browser,{target:()=> 'private-tab-id'})
+ assert.equal(r.ready,true);assert.deepEqual(r.stages.map(x=>x.stage),['repl','inventory','chat']);assert.equal(checked,1);assert.equal(closed,1);assert.doesNotMatch(JSON.stringify(r),/private-tab-id/)
+ const bad={repl:{transport:{run:async()=>{throw Object.assign(Error('private body'),{problem:'aside_timeout',diagnosticPhase:'process_exit'})}}},status(){throw Error('must not attach')},close(){}}
+ const e=await probeMuse(bad)
+ assert.equal(e.ready,false);assert.equal(e.stages[0].phase,'process_exit');assert.doesNotMatch(JSON.stringify(e),/private body/)
+})
