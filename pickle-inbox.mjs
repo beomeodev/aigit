@@ -28,15 +28,16 @@ export function inbox({dir=base,now=Date.now}={}){
  const cf=path.join(dir,'credentials.json'),qf=path.join(dir,'queue.json')
  function credentials(){const c=read(cf);if(!exact(c,['owner','worker'])||!secret.test(c.owner)||!secret.test(c.worker)||c.owner===c.worker)fail('invalid_credentials',503);return c}
  function state(){const v=read(qf);if(v.version!==1||!Array.isArray(v.jobs)||v.jobs.length>1000||new Set(v.jobs.map(j=>j.id)).size!==v.jobs.length||v.jobs.some(j=>!uuid.test(j.id)||!['pending','claimed','answered','cancelled','expired','uncertain','abandoned'].includes(j.state)))fail('invalid_queue',503);return v}
+ let lastCheckAt=null
  const save=v=>atomic(qf,v)
  const expire=v=>{for(const j of v.jobs)if(j.expiresAt<=now()){if(j.state==='pending')j.state='expired';else if(j.state==='claimed')j.state='uncertain'}}
  const meta=j=>({id:j.id,state:j.state,createdAt:j.createdAt,expiresAt:j.expiresAt,claimedAt:j.claimedAt??null,answeredAt:j.answeredAt??null})
  const get=(v,id)=>{if(!uuid.test(id))fail('invalid_id');const j=v.jobs.find(j=>j.id===id);if(!j)fail('unknown_job',404);return j}
  function owner(action,b){
   const v=state();expire(v)
-  if(action==='status'&&exact(b,[])){save(v);return {lastPoll:v.lastPoll,jobs:v.jobs.map(meta)}}
+  if(action==='status'&&exact(b,[])){save(v);return {lastPoll:v.lastPoll,lastCheckAt,jobs:v.jobs.map(meta)}}
   if(action==='enqueue'&&exact(b,['id','text','ttlMinutes'])){
-   if(!uuid.test(b.id)||!validText(b.text,1900)||!Number.isInteger(b.ttlMinutes)||b.ttlMinutes<10||b.ttlMinutes>120)fail('invalid_job')
+   if(!uuid.test(b.id)||!validText(b.text,8000)||Buffer.byteLength(JSON.stringify(b.text))>18000||!Number.isInteger(b.ttlMinutes)||b.ttlMinutes<10||b.ttlMinutes>120)fail('invalid_job')
    const old=v.jobs.find(j=>j.id===b.id)
    if(old){if(old.text!==b.text||old.ttlMinutes!==b.ttlMinutes)fail('id_conflict',409);save(v);return meta(old)}
    if(v.jobs.length>=1000||v.jobs.filter(j=>['pending','claimed','uncertain'].includes(j.state)).length>=20)fail('queue_full',409)
@@ -52,6 +53,7 @@ export function inbox({dir=base,now=Date.now}={}){
   // check.sh is a read-only trigger. It reveals no job data and does not
   // persist expiry, timestamps, claims, or other queue changes.
   if(action==='peek'&&exact(b,[])){
+   lastCheckAt=now() // telemetry only, never persist or alter the queue
    const blocked=v.jobs.some(j=>j.state==='claimed'||j.state==='uncertain')
    return {available:!blocked&&v.jobs.some(j=>j.state==='pending'),blocked}
   }
